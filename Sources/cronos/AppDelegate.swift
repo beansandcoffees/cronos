@@ -6,6 +6,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var statusItem: NSStatusItem?
     private var windowController: ClockWindowController?
+    private var settingsController: SettingsWindowController?
+    private let settings = AppearanceSettings()
 
     private var lockItem: NSMenuItem?
 
@@ -13,9 +15,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let clock = MinuteClock()
         clock.start()
 
-        let controller = ClockWindowController(clock: clock)
+        let controller = ClockWindowController(clock: clock, settings: settings)
         controller.restoreAndShow()
         windowController = controller
+
+        settingsController = SettingsWindowController(settings: settings)
 
         statusItem = makeStatusItem()
     }
@@ -43,6 +47,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         center.target = self
         menu.addItem(center)
+
+        menu.addItem(.separator())
+
+        let settingsItem = NSMenuItem(
+            title: "Settings…",
+            action: #selector(openSettings),
+            keyEquivalent: ","
+        )
+        settingsItem.target = self
+        menu.addItem(settingsItem)
 
         menu.addItem(.separator())
 
@@ -78,6 +92,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func centerClock() {
         windowController?.centerOnCurrentDisplay()
+    }
+
+    @objc private func openSettings() {
+        settingsController?.show()
     }
 
     @objc private func quit() {

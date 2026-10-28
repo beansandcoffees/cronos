@@ -1,21 +1,15 @@
 import SwiftUI
+import Combine
 
 /// Publishes the current date once per minute and immediately after system
 /// clock changes (time zone updates, wake from sleep, manual clock edits).
+/// Formatting is owned by `AppearanceSettings`.
 @MainActor
 final class MinuteClock: NSObject, ObservableObject {
 
     @Published private(set) var now: Date = .now
 
     private var timer: Timer?
-
-    var timeText: String {
-        Self.timeFormatter.string(from: now)
-    }
-
-    var dateText: String {
-        Self.dateFormatter.string(from: now)
-    }
 
     func start() {
         tick()
@@ -63,43 +57,58 @@ final class MinuteClock: NSObject, ObservableObject {
     private func tick() {
         now = .now
     }
-
-    // MARK: - Formatters
-
-    /// Fixed 24-hour format without seconds, independent of the user locale.
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
-    /// Localized date based on the system locale, e.g. "Mi., 28. Okt."
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = .current
-        formatter.setLocalizedDateFormatFromTemplate("EEEMMMd")
-        return formatter
-    }()
 }
 
-/// The clock face: dark gray 24-hour time plus the localized date on a fully
-/// transparent background, sized to fit its content.
+/// The clock face: user-colored time plus the localized date on a fully
+/// transparent background, sized to fit its content. All sizing, spacing,
+/// and format values come from `AppearanceSettings`.
+///
+/// The time display is always the topmost element with a constant inner top
+/// padding, which makes it the stable positioning anchor of the window.
 struct ClockView: View {
 
     @ObservedObject var clock: MinuteClock
+    @ObservedObject var settings: AppearanceSettings
+
+    /// Measurement-only override: hides the date to measure the time-only
+    /// layout height without touching the real settings. Always `false` for
+    /// the visible clock.
+    var dateHiddenForMeasurement = false
+
+    /// Keeps the date visually consistent with the time size.
+    private var dateFontSize: CGFloat {
+        max(settings.fontSize * 0.29, 11)
+    }
+
+    private var showsDate: Bool {
+        settings.showDate && !dateHiddenForMeasurement
+    }
 
     var body: some View {
-        VStack(spacing: 2) {
-            Text(clock.timeText)
-                .font(.system(size: 42, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-            Text(clock.dateText)
-                .font(.system(size: 14, weight: .medium))
+        Group {
+            if showsDate {
+                VStack(spacing: settings.spacing) {
+                    timeText
+                    dateText
+                }
+            } else {
+                timeText
+            }
         }
-        .foregroundStyle(Color(white: 0.22))
+        .foregroundStyle(settings.textColor)
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(Color.clear)
+    }
+
+    private var timeText: some View {
+        Text(settings.timeText(for: clock.now))
+            .font(.system(size: settings.fontSize, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+    }
+
+    private var dateText: some View {
+        Text(settings.dateText(for: clock.now))
+            .font(.system(size: dateFontSize, weight: .medium))
     }
 }
