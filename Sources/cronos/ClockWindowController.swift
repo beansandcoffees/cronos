@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Manages the clock window: shows it, applies the lock and click-through
-/// state, persists its position, and reacts to display connections and
-/// disconnections.
+/// Manages the clock window: shows it, switches between the floating and
+/// desktop modes, persists its position, and reacts to display connections
+/// and disconnections.
 @MainActor
 final class ClockWindowController: NSObject, NSWindowDelegate {
 
@@ -13,7 +13,6 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
     private let state: ClockState
 
     var isLocked: Bool { state.isLocked }
-    var isClickThrough: Bool { state.isClickThrough }
 
     init(clock: MinuteClock) {
         self.clock = clock
@@ -30,8 +29,7 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
 
         window.delegate = self
 
-        applyLockState()
-        applyClickThroughState()
+        applyMode()
 
         NotificationCenter.default.addObserver(
             self,
@@ -50,29 +48,40 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
 
     // MARK: - Menu bar commands
 
+    /// Switches between desktop (locked) and floating (unlocked) mode.
+    /// The current frame is preserved, so the clock never jumps when the
+    /// mode changes.
     func setLocked(_ locked: Bool) {
+        guard locked != state.isLocked else { return }
+        savePosition()
         state.isLocked = locked
-        applyLockState()
+        applyMode()
     }
 
-    func setClickThrough(_ enabled: Bool) {
-        state.isClickThrough = enabled
-        applyClickThroughState()
-    }
-
-    /// Centers the clock on the display it currently sits on.
+    /// Centers the clock on the display it currently sits on; works in both
+    /// modes. Moving via this method persists the new position.
     func centerOnCurrentDisplay() {
         centerOn(window.screen ?? DisplayManager.primaryScreen)
     }
 
-    // MARK: - State application
+    // MARK: - Mode application
 
-    private func applyLockState() {
+    /// Applies exactly one of the two interaction modes:
+    ///
+    /// - Locked: desktop layer, not movable, mouse events pass through.
+    /// - Unlocked: floating level, draggable, mouse events enabled.
+    ///
+    /// Changing the window level does not touch the frame, so switching modes
+    /// keeps the clock at the exact same position and size.
+    private func applyMode() {
         window.isMovableByWindowBackground = !state.isLocked
-    }
+        window.ignoresMouseEvents = state.isLocked
 
-    private func applyClickThroughState() {
-        window.ignoresMouseEvents = state.isClickThrough
+        if state.isLocked {
+            window.applyDesktopLevel()
+        } else {
+            window.applyFloatingLevel()
+        }
     }
 
     // MARK: - Positioning

@@ -26,22 +26,30 @@ final class ClockState {
         static let originX = "clock.origin.inDisplay.x"
         static let originY = "clock.origin.inDisplay.y"
         static let isLocked = "clock.isLocked"
-        static let isClickThrough = "clock.isClickThrough"
     }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
 
+    /// The interaction mode is stored explicitly so the clock survives relaunch
+    /// in the same mode. `false` means unlocked (floating), and the default is
+    /// locked (desktop mode), matching `isLockedDefault`.
+    ///
+    /// Future additions (e.g. appearance settings) should follow the same
+    /// pattern: an explicitly stored key plus a well-defined default, so the
+    /// persistence layer stays trivially extensible.
     var isLocked: Bool {
-        get { defaults.bool(forKey: Keys.isLocked) }
+        get {
+            defaults.object(forKey: Keys.isLocked) == nil
+                ? isLockedDefault
+                : defaults.bool(forKey: Keys.isLocked)
+        }
         set { defaults.set(newValue, forKey: Keys.isLocked) }
     }
 
-    var isClickThrough: Bool {
-        get { defaults.bool(forKey: Keys.isClickThrough) }
-        set { defaults.set(newValue, forKey: Keys.isClickThrough) }
-    }
+    /// The clock starts in locked (desktop) mode on first launch.
+    private let isLockedDefault = true
 
     /// The saved origin in coordinates relative to the anchored display, or
     /// nil when no position has been persisted yet.

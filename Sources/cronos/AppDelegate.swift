@@ -8,7 +8,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var windowController: ClockWindowController?
 
     private var lockItem: NSMenuItem?
-    private var clickThroughItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let clock = MinuteClock()
@@ -37,15 +36,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(lock)
         lockItem = lock
 
-        let clickThrough = NSMenuItem(
-            title: "Enable Click-Through",
-            action: #selector(toggleClickThrough),
-            keyEquivalent: ""
-        )
-        clickThrough.target = self
-        menu.addItem(clickThrough)
-        clickThroughItem = clickThrough
-
         let center = NSMenuItem(
             title: "Center Clock on Display",
             action: #selector(centerClock),
@@ -70,14 +60,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
-    /// Refreshes the menu titles before the menu is shown so the current lock
-    /// and click-through state is always visible. This also guarantees that
-    /// the clock can always be unlocked from the menu bar, even while
-    /// click-through mode ignores mouse events on the window itself.
+    /// Refreshes the menu titles before the menu is shown so the current
+    /// mode is always visible. This also guarantees that the clock can always
+    /// be recovered from the menu bar, even while the locked mode passes all
+    /// mouse events through the window itself.
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let controller = windowController else { return }
         lockItem?.title = controller.isLocked ? "Unlock Clock" : "Lock Clock"
-        clickThroughItem?.title = controller.isClickThrough ? "Disable Click-Through" : "Enable Click-Through"
     }
 
     // MARK: - Actions
@@ -85,11 +74,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleLock() {
         guard let controller = windowController else { return }
         controller.setLocked(!controller.isLocked)
-    }
-
-    @objc private func toggleClickThrough() {
-        guard let controller = windowController else { return }
-        controller.setClickThrough(!controller.isClickThrough)
     }
 
     @objc private func centerClock() {
