@@ -70,10 +70,15 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
             // main-queue hop lands after the assignment, and the measurement
             // below is taken from an isolated layout pass — never from a
             // possibly stale view tree.
-            DispatchQueue.main.async {
-                self?.scheduleResize()
-            }
+            self?.scheduleResize()
         }
+
+        // Clock-style switches go through the same path as every other
+        // appearance change, above: `$clockStyle` (like `objectWillChange`)
+        // emits during `willSet`, BEFORE the new value is stored, so a
+        // synchronous resize here would measure the previous style. The
+        // main-queue hop in `scheduleResize` guarantees the measurement
+        // sees the assigned value instead.
 
         NotificationCenter.default.addObserver(
             self,
@@ -150,24 +155,101 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
         return measureView.fittingSize
     }
 
-    /// The full clock layout size (time + optional date + padding).
+    /// The full clock layout size (time + optional date + padding), served
+    /// from the measurement cache when possible.
     private func measuredContentSize() -> NSSize {
-        Self.measure(with: ClockView(clock: clock, settings: settings))
+        let key = contentSizeKey
+        if let entry = contentSizeCache.first(where: { $0.key == key }) {
+            return entry.size
+        }
+        let size = Self.measure(with: ClockView(clock: clock, settings: settings))
+        contentSizeCache.append((key, size))
+        if contentSizeCache.count > Self.measurementCacheLimit {
+            contentSizeCache.removeFirst(contentSizeCache.count - Self.measurementCacheLimit)
+        }
+        return size
     }
 
-    /// The time-only layout height (padding included), used to relate the
-    /// window frame to the time display's visual center. Cached per font size.
-    private var timeOnlyMeasurement: (fontSize: Double, height: CGFloat)?
+    /// Everything that affects the measured clock layout size. This key
+    /// must include **every size-relevant setting**: a missing field would
+    /// let the cache return a stale window size after that setting changes.
+    /// Colors (time, date, card, border) and the card theme deliberately
+    /// have no size effect and are excluded, so color-only changes hit the
+    /// cache and skip the measurements entirely. The locale is included
+    /// because it changes the localized date text and AM/PM symbol widths.
+    private struct ContentSizeKey: Equatable {
+        var style: ClockStyle
+        var timeFontSize: Double
+        var dateFontSize: Double
+        var timeFontFamily: ClockFontFamily
+        var timeFontWeight: ClockFontWeight
+        var dateFontFamily: ClockFontFamily
+        var dateFontWeight: ClockFontWeight
+        var letterSpacing: Double
+        var dateLetterSpacing: Double
+        var flipCardSpacing: Double
+        var spacing: Double
+        var showDate: Bool
+        var dateFormat: DateFormatStyle
+        var is24Hour: Bool
+        var localeIdentifier: String
+    }
 
+    private var contentSizeKey: ContentSizeKey {
+        ContentSizeKey(
+            style: settings.clockStyle,
+            timeFontSize: settings.timeFontSize,
+            dateFontSize: settings.dateFontSize,
+            timeFontFamily: settings.timeFontFamily,
+            timeFontWeight: settings.timeFontWeight,
+            dateFontFamily: settings.dateFontFamily,
+            dateFontWeight: settings.dateFontWeight,
+            letterSpacing: settings.letterSpacing,
+            dateLetterSpacing: settings.dateLetterSpacing,
+            flipCardSpacing: settings.flipCardSpacing,
+            spacing: settings.spacing,
+            showDate: settings.showDate,
+            dateFormat: settings.dateFormat,
+            is24Hour: settings.is24Hour,
+            localeIdentifier: AppearanceSettings.effectiveLocale().identifier
+        )
+    }
+
+    /// Measurement caches, keyed by the full layout configuration. Keeping
+    /// one entry per configuration (not only the latest) is what makes
+    /// alternating Digital/Flip switches measurement-free: a style change
+    /// itself is a settings change, so an invalidation-based cache would
+    /// miss on every switch. The number of entries is bounded by the
+    /// settings combinations the user actually explores, and each entry is
+    /// tiny.
+    private var contentSizeCache: [(key: ContentSizeKey, size: NSSize)] = []
+    private var timeOnlyHeightCache: [(key: ContentSizeKey, height: CGFloat)] = []
+
+    /// Upper bound for both measurement caches. The working-set of settings
+    /// combinations a user explores in one session is tiny, so the cap is
+    /// effectively never hit in practice; it only guarantees the memory
+    /// footprint stays constant when keys are explored programmatically.
+    private static let measurementCacheLimit = 64
+
+    /// The time-only layout height (padding included), used to relate the
+    /// window frame to the time display's visual center. Served from the
+    /// measurement cache when possible.
     private func timeOnlyHeight() -> CGFloat {
-        if let measurement = timeOnlyMeasurement, measurement.fontSize == settings.fontSize {
-            return measurement.height
+        let key = contentSizeKey
+        if let entry = timeOnlyHeightCache.first(where: { $0.key == key }) {
+            return entry.height
         }
-        let height = Self.measure(
-            with: ClockView(clock: clock, settings: settings, dateHiddenForMeasurement: true)
-        ).height
-        timeOnlyMeasurement = (settings.fontSize, height)
-        return max(height, 1)
+        let height = max(
+            Self.measure(
+                with: ClockView(clock: clock, settings: settings, dateHiddenForMeasurement: true)
+            ).height,
+            1
+        )
+        timeOnlyHeightCache.append((key, height))
+        if timeOnlyHeightCache.count > Self.measurementCacheLimit {
+            timeOnlyHeightCache.removeFirst(timeOnlyHeightCache.count - Self.measurementCacheLimit)
+        }
+        return height
     }
 
     // MARK: - Frame helpers
@@ -215,11 +297,16 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
     ///   down/up; the time display never moves.
     /// - Time-format changes expand the window symmetrically around the
     ///   anchor (the time is centered in the layout).
-    /// - Font-size changes keep the time display's visual center.
+    /// - Font-size, style, weight, and letter-spacing changes keep the time
+    ///   display's visual center.
     ///
-    /// The anchor does not change, so nothing is persisted here. If the frame
-    /// must be clamped at an display edge, the runtime anchor follows the
-    /// actual time center (without persisting the displaced position).
+    /// The anchor is authoritative and is **never re-derived from the
+    /// applied frame**: if the frame must be clamped at a display edge, the
+    /// clock is pulled to the edge for visibility, but the anchor stays at
+    /// the user's intended position. Repeated adjustments therefore cannot
+    /// accumulate positioning drift, and programmatic resizes never
+    /// overwrite a saved position. The anchor changes only through user
+    /// actions (dragging, Center Clock).
     private func resizeToFitContent() {
         let size = measuredContentSize()
 
@@ -233,7 +320,6 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
                 || window.frame.origin != frame.origin else { return }
 
         setFrameProgrammatically(frame)
-        timeAnchorPoint = anchorTimeCenter(of: window.frame)
     }
 
     // MARK: - Positioning
@@ -243,11 +329,17 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
     private func placeWindow() {
         if let saved = state.savedPosition(),
            let screen = DisplayManager.screen(matching: saved.anchor) {
-            // Prefer the persisted content size: it is exact at restore time
-            // and independent of any pending SwiftUI work.
-            let size = saved.contentSize.width > 1 && saved.contentSize.height > 1
-                ? saved.contentSize
-                : measuredContentSize()
+            // Measure the size synchronously instead of trusting the
+            // persisted content size: the persisted size can predate a
+            // clock-style change (it is only refreshed on user drags and
+            // Center actions), which would restore a wrong frame until the
+            // next settings change. The synchronous measurement is
+            // deterministic and always reflects the current style.
+            var size = measuredContentSize()
+            if size.width <= 1 || size.height <= 1 {
+                // Defensive fallback to the persisted size.
+                size = saved.contentSize
+            }
 
             timeAnchorPoint = saved.anchorPoint
             var frame = frame(alignedTo: saved.anchorPoint, size: size)
@@ -321,11 +413,12 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
     @objc private func screenParametersDidChange() {
         if let screen = DisplayManager.screen(containing: window.frame) {
             // Geometry may have changed (e.g. resolution switch): keep the
-            // clock fully visible on its display.
+            // clock fully visible on its display. The anchor stays at the
+            // user's intended position, so no drift accumulates across
+            // repeated display changes.
             let frame = DisplayManager.clamping(window.frame, to: screen)
             if frame != window.frame {
                 setFrameProgrammatically(frame)
-                timeAnchorPoint = anchorTimeCenter(of: window.frame)
             }
 
             // If the clock was displaced while its own display was missing,
@@ -343,6 +436,9 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
     /// Moves the clock back onto its saved display if that display is
     /// connected again but the clock currently sits elsewhere (e.g. it was
     /// pushed onto another display while the saved display was detached).
+    /// The frame is aligned to the saved anchor and only clamped for
+    /// visibility; the anchor itself is not re-derived from the clamped
+    /// frame, so the saved position remains authoritative.
     private func restoreSavedAnchorIfOrphaned() {
         guard let saved = state.savedPosition(),
               let savedScreen = DisplayManager.screen(matching: saved.anchor),
@@ -352,7 +448,6 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
         var frame = frame(alignedTo: saved.anchorPoint, size: window.frame.size)
         frame = DisplayManager.clamping(frame, to: savedScreen)
         setFrameProgrammatically(frame)
-        timeAnchorPoint = anchorTimeCenter(of: window.frame)
     }
 
     // MARK: - NSWindowDelegate

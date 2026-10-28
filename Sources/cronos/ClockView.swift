@@ -59,12 +59,13 @@ final class MinuteClock: NSObject, ObservableObject {
     }
 }
 
-/// The clock face: user-colored time plus the localized date on a fully
-/// transparent background, sized to fit its content. All sizing, spacing,
-/// and format values come from `AppearanceSettings`.
+/// The clock face: dispatches between the digital and the flip style. All
+/// sizing, spacing, and format values come from `AppearanceSettings`.
 ///
-/// The time display is always the topmost element with a constant inner top
-/// padding, which makes it the stable positioning anchor of the window.
+/// Every style keeps the same layout contract: the time display is the
+/// topmost element with a constant inner top padding, which makes it the
+/// stable positioning anchor of the window, and the optional date sits
+/// horizontally centered below it.
 struct ClockView: View {
 
     @ObservedObject var clock: MinuteClock
@@ -75,11 +76,6 @@ struct ClockView: View {
     /// the visible clock.
     var dateHiddenForMeasurement = false
 
-    /// Keeps the date visually consistent with the time size.
-    private var dateFontSize: CGFloat {
-        max(settings.fontSize * 0.29, 11)
-    }
-
     private var showsDate: Bool {
         settings.showDate && !dateHiddenForMeasurement
     }
@@ -88,27 +84,96 @@ struct ClockView: View {
         Group {
             if showsDate {
                 VStack(spacing: settings.spacing) {
-                    timeText
+                    timeDisplay
                     dateText
                 }
             } else {
-                timeText
+                timeDisplay
             }
         }
-        .foregroundStyle(settings.textColor)
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, ClockLayout.verticalPadding)
         .background(Color.clear)
     }
 
-    private var timeText: some View {
-        Text(settings.timeText(for: clock.now))
-            .font(.system(size: settings.fontSize, weight: .semibold, design: .rounded))
-            .monospacedDigit()
+    @ViewBuilder
+    private var timeDisplay: some View {
+        switch settings.clockStyle {
+        case .digital:
+            DigitalClockView(
+                text: settings.timeText(for: clock.now),
+                fontSize: settings.timeFontSize,
+                family: settings.timeFontFamily,
+                weight: settings.timeFontWeight,
+                letterSpacing: settings.letterSpacing
+            )
+            .foregroundStyle(settings.timeColor)
+        case .flip:
+            // The flip digits use the time font family and the user-selected
+            // time font weight, so both styles respond to the same weight
+            // setting. Digits, colon, and the AM/PM indicator all use the
+            // independent Time Color; card backgrounds come from the card
+            // theme. The fonts are composed here so a future version can
+            // make flip typography configurable without touching the flip
+            // components.
+            let components = settings.flipTimeComponents(for: clock.now)
+            FlipClockView(
+                hours: components.hours,
+                minutes: components.minutes,
+                meridiem: settings.meridiemText(for: clock.now),
+                theme: settings.flipCardTheme,
+                customCardColor: settings.flipCustomCardColor,
+                customBorderColor: settings.flipCardBorderColor,
+                digitColor: settings.timeColor,
+                timeFontSize: settings.timeFontSize,
+                cardSpacing: settings.flipCardSpacing,
+                digitFont: settings.timeFontFamily.timeFont(
+                    size: FlipClockLayout.digitFontSize(for: settings.timeFontSize),
+                    weight: settings.timeFontWeight
+                ),
+                indicatorFont: settings.timeFontFamily.timeFont(
+                    size: FlipClockLayout.indicatorFontSize(for: settings.timeFontSize),
+                    weight: .semibold
+                )
+            )
+        }
     }
 
+    /// The date uses the same tracking compensation as the digital time
+    /// (SwiftUI adds the spacing after the last glyph as well), so the date
+    /// expands and contracts symmetrically around its center and the time
+    /// display never moves.
     private var dateText: some View {
         Text(settings.dateText(for: clock.now))
-            .font(.system(size: dateFontSize, weight: .medium))
+            .font(settings.dateFontFamily.dateFont(size: settings.dateFontSize, weight: settings.dateFontWeight))
+            .tracking(settings.dateLetterSpacing)
+            .padding(.trailing, -settings.dateLetterSpacing)
+            .foregroundStyle(settings.dateColor)
+    }
+}
+
+/// The classic text clock: a single time string in the user-selected time
+/// typography. With the default settings (system family, semibold, zero
+/// tracking) it renders exactly like the original implementation.
+///
+/// Tracking note: SwiftUI applies `.tracking()` after the last glyph as
+/// well (verified empirically), which shifts the visual center left by
+/// half the tracking value. The negative trailing padding compensates that
+/// extra advance, so the text stays optically centered and the measured
+/// width equals the ink width.
+struct DigitalClockView: View {
+
+    let text: String
+    let fontSize: CGFloat
+    let family: ClockFontFamily
+    let weight: ClockFontWeight
+    let letterSpacing: Double
+
+    var body: some View {
+        Text(text)
+            .font(family.timeFont(size: fontSize, weight: weight))
+            .tracking(letterSpacing)
+            .padding(.trailing, -letterSpacing)
+            .monospacedDigit()
     }
 }

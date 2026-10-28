@@ -30,14 +30,14 @@ final class SettingsWindowController {
 
     private func makeWindow() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 380),
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 640),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "crønøs Settings"
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 420, height: 320)
+        window.minSize = NSSize(width: 420, height: 440)
         window.setFrameAutosaveName("SettingsWindow")
         window.contentView = NSHostingView(rootView: SettingsView(settings: settings))
         window.center()
