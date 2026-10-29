@@ -96,9 +96,20 @@ struct ClockView: View {
         .background(Color.clear)
     }
 
+    /// The clock face style rendered by `timeDisplay`. Temporary DEBUG
+    /// override for tracing the flip face inside the real desktop pipeline
+    /// (`--flip-trace`): renders the flip style without touching any
+    /// persisted settings.
+    private var activeClockStyle: ClockStyle {
+        #if DEBUG
+        if flipTraceEnabled { return .flip }
+        #endif
+        return settings.clockStyle
+    }
+
     @ViewBuilder
     private var timeDisplay: some View {
-        switch settings.clockStyle {
+        switch activeClockStyle {
         case .digital:
             DigitalClockView(
                 text: settings.timeText(for: clock.now),
@@ -109,34 +120,32 @@ struct ClockView: View {
             )
             .foregroundStyle(settings.timeColor)
         case .flip:
-            // The flip digits use the time font family and the user-selected
-            // time font weight, so both styles respond to the same weight
-            // setting. Digits, colon, and the AM/PM indicator all use the
-            // independent Time Color; card backgrounds come from the card
-            // theme. The fonts are composed here so a future version can
-            // make flip typography configurable without touching the flip
-            // components.
-            let components = settings.flipTimeComponents(for: clock.now)
-            FlipClockView(
-                hours: components.hours,
-                minutes: components.minutes,
-                meridiem: settings.meridiemText(for: clock.now),
-                theme: settings.flipCardTheme,
-                customCardColor: settings.flipCustomCardColor,
-                customBorderColor: settings.flipCardBorderColor,
-                digitColor: settings.timeColor,
-                timeFontSize: settings.timeFontSize,
-                cardSpacing: settings.flipCardSpacing,
-                digitFont: settings.timeFontFamily.timeFont(
-                    size: FlipClockLayout.digitFontSize(for: settings.timeFontSize),
-                    weight: settings.timeFontWeight
-                ),
-                indicatorFont: settings.timeFontFamily.timeFont(
-                    size: FlipClockLayout.indicatorFontSize(for: settings.timeFontSize),
-                    weight: .semibold
-                )
-            )
+            flipFace
         }
+    }
+
+    @ViewBuilder
+    private var flipFace: some View {
+        let components = settings.flipTimeComponents(for: clock.now)
+        FlipClockView(
+            hours: components.hours,
+            minutes: components.minutes,
+            meridiem: settings.meridiemText(for: clock.now),
+            theme: settings.flipCardTheme,
+            customCardColor: settings.flipCustomCardColor,
+            customBorderColor: settings.flipCardBorderColor,
+            digitColor: settings.timeColor,
+            timeFontSize: settings.timeFontSize,
+            cardSpacing: settings.flipCardSpacing,
+            digitFont: settings.timeFontFamily.timeFont(
+                size: FlipClockLayout.digitFontSize(for: settings.timeFontSize),
+                weight: settings.timeFontWeight
+            ),
+            indicatorFont: settings.timeFontFamily.timeFont(
+                size: FlipClockLayout.indicatorFontSize(for: settings.timeFontSize),
+                weight: .semibold
+            )
+        )
     }
 
     /// The date uses the same tracking compensation as the digital time

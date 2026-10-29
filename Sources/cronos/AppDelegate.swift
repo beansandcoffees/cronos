@@ -12,6 +12,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lockItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        if flipTraceEnabled {
+            print("[app] didFinishLaunching"); fflush(stdout)
+        }
+        #endif
         let clock = MinuteClock()
         clock.start()
 

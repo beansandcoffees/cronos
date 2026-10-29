@@ -11,6 +11,11 @@ let package = Package(
         .executableTarget(
             name: "cronos",
             path: "Sources/cronos"
+        ),
+        .testTarget(
+            name: "cronosTests",
+            dependencies: ["cronos"],
+            path: "Tests/cronosTests"
         )
     ]
 )

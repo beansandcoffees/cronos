@@ -105,7 +105,7 @@ struct FlipCardPalette {
     }
 }
 
-/// The static split-flap clock face: four digit cards and a colon. The area
+/// The split-flap clock face: four digit cards and a colon. The area
 /// outside the cards is fully transparent so the clock blends into the
 /// wallpaper like the digital face.
 ///
@@ -113,9 +113,13 @@ struct FlipCardPalette {
 /// single-digit hours in 12-hour mode ("03:45"), so card dimensions and the
 /// layout never change with the time.
 ///
-/// Animation note: this view is intentionally static. Each digit is a
-/// separate `FlipDigitCard` with a stable identity, so a future branch can
-/// add flipping transitions per changed digit without touching this layout.
+/// Animation note: each digit is a separate `AnimatedFlipDigit` with a
+/// stable slot. Time changes are detected by comparing the previous and the
+/// current four-digit representation (`FlipAnimationLogic`); only changed
+/// digits receive a staggered `FlipTransition` and run the mechanical flip
+/// in `FlipDigitFlap`. Unchanged digits keep rendering the identical static
+/// card face (`FlipDigitCard`), so a minute transition never disturbs the
+/// other cards, the colon, the AM/PM indicator, or the layout.
 struct FlipClockView: View {
 
     /// Two-digit hour, leading zero included.
@@ -163,6 +167,27 @@ struct FlipClockView: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
+    /// Reduce Motion: flips snap straight to the new digit and keep the
+    /// layout unchanged.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    // The flip presentation state lives here, not in the clock model:
+    // `MinuteClock` is the source of truth and neither flips stagger its
+    // updates nor introduce a second timer into the time pipeline.
+    @State private var presentedDigits: [String] = []
+
+    /// Wall-clock time of the last processed update, used by
+    /// `FlipAnimationLogic.shouldAnimate(secondsBetweenUpdates:)` to snap
+    /// past large jumps (sleep, manual time changes) instead of animating.
+    @State private var lastUpdate: Date?
+
+    /// Per-slot pending flip; a slot with `nil` renders its static face,
+    /// which is also the resting end state between minute transitions.
+    @State private var transitions: [FlipTransition?] = .init(repeating: nil, count: FlipAnimationLogic.cardCount)
+
+    /// Monotonic token source for `FlipTransition.token` ("latest wins").
+    @State private var tokenCounter: UInt64 = 0
+
     private var palette: FlipCardPalette {
         FlipCardPalette.resolve(
             theme: theme,
@@ -172,11 +197,78 @@ struct FlipClockView: View {
         )
     }
 
+    /// The current four digits in render order, derived from the clock
+    /// props. Purely a view of the model — never a source of truth.
+    private var currentDigits: [String] {
+        FlipAnimationLogic.digits(hours: hours, minutes: minutes)
+    }
+
+    /// Applies `targets` to the presentation. Unchanged for equal times.
+    /// Changed digits receive a staggered transition (left-to-right ordinal
+    /// among the affected digits only); Reduce Motion or a far-apart update
+    /// (sleep, manual time change, style switch) snaps straight to the new
+    /// time instead.
+    private func applyTargets(_ targets: [String]) {
+        #if DEBUG
+        if flipTraceEnabled {
+            let stamp = Date.now.timeIntervalSince1970.truncatingRemainder(dividingBy: 1000)
+            print(String(format: "[apply %0.3f] targets=%@ presented=%@", stamp, targets.joined(), presentedDigits.joined()))
+            fflush(stdout)
+        }
+        #endif
+        if presentedDigits.isEmpty {
+            // First appearance (launch or Digital→Flip switch): show the
+            // current time immediately. No flip on appearance — style
+            // switching stays fully independent of the flip logic (PERF-001
+            // path is untouched).
+            presentedDigits = targets
+            lastUpdate = .now
+            return
+        }
+        guard targets != presentedDigits else { return }
+
+        let now = Date.now
+        let elapsed = lastUpdate.map { now.timeIntervalSince($0) } ?? .infinity
+        lastUpdate = now
+
+        if reduceMotion || !FlipAnimationLogic.shouldAnimate(secondsBetweenUpdates: elapsed) {
+            presentedDigits = targets
+            transitions = .init(repeating: nil, count: FlipAnimationLogic.cardCount)
+            return
+        }
+
+        // The burst is built atomically from the frozen (presented, target)
+        // pair so every transition of one minute change shares its from/to
+        // values — no stale-`from` ghosts between partial updates.
+        let (burst, nextToken) = FlipAnimationLogic.transitionsFor(
+            previous: presentedDigits,
+            current: targets,
+            tokenSeed: tokenCounter
+        )
+        transitions = burst
+        tokenCounter = nextToken
+        presentedDigits = targets
+    }
+
+    /// Layout-affecting flips invalidation: a card geometry change while a
+    /// flip is running snaps the presentation to the current time rather
+    /// than animating across a changing frame. Colors and fonts are
+    /// deliberately excluded — those render live mid-flip without moving
+    /// the cards.
+    private struct FlipLayoutKey: Equatable {
+        var timeFontSize: Double
+        var cardSpacing: Double
+    }
+
     var body: some View {
         let width = FlipClockLayout.cardWidth(for: timeFontSize)
         let height = FlipClockLayout.cardHeight(for: timeFontSize)
         let indicatorGap = FlipClockLayout.indicatorGap(for: timeFontSize)
         let indicatorTopInset = FlipClockLayout.indicatorTopInset(for: height)
+        let targets = currentDigits
+        // Before the first appearance commit the static face already shows
+        // the current time; the presentation state only takes over then.
+        let presented = presentedDigits.isEmpty ? targets : presentedDigits
 
         HStack(alignment: .top, spacing: 0) {
             // Invisible mirror of the indicator: identical size on the
@@ -190,15 +282,15 @@ struct FlipClockView: View {
             }
 
             HStack(spacing: cardSpacing) {
-                FlipDigitCard(digit: String(hours.prefix(1)), width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
-                FlipDigitCard(digit: String(hours.suffix(1)), width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
+                AnimatedFlipDigit(digit: presented[0], slot: 0, transition: transitions[0], width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
+                AnimatedFlipDigit(digit: presented[1], slot: 1, transition: transitions[1], width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
                 FlipColon(
                     width: FlipClockLayout.colonWidth(for: timeFontSize),
                     dotSize: FlipClockLayout.colonDotSize(for: timeFontSize),
                     color: digitColor
                 )
-                FlipDigitCard(digit: String(minutes.prefix(1)), width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
-                FlipDigitCard(digit: String(minutes.suffix(1)), width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
+                AnimatedFlipDigit(digit: presented[2], slot: 2, transition: transitions[2], width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
+                AnimatedFlipDigit(digit: presented[3], slot: 3, transition: transitions[3], width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
             }
 
             if let meridiem {
@@ -211,6 +303,21 @@ struct FlipClockView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(meridiem.map { "\(hours):\(minutes) \($0)" } ?? "\(hours):\(minutes)")
+        .onAppear { applyTargets(targets) }
+        .onChange(of: currentDigits) { _, newValue in applyTargets(newValue) }
+        .onChange(of: reduceMotion) { _, isOn in
+            // Turning Reduce Motion on snaps every running flip instantly;
+            // turning it off needs no action, the next natural minute
+            // transition animates again.
+            if isOn { applyTargets(currentDigits) }
+        }
+        .onChange(of: FlipLayoutKey(timeFontSize: timeFontSize, cardSpacing: cardSpacing)) { _, _ in
+            // Card geometry changed (font-size or spacing slider): land the
+            // presentation on the current face with the new metrics.
+            presentedDigits = currentDigits
+            transitions = .init(repeating: nil, count: FlipAnimationLogic.cardCount)
+            lastUpdate = .now
+        }
     }
 }
 
@@ -251,7 +358,277 @@ struct FlipDigitCard: View {
         )
     }
 
-    private var cornerRadius: CGFloat { height * 0.09 }
+    private var cornerRadius: CGFloat { Self.cornerRadius(height: height) }
+
+    /// Shared card corner radius; `FlipDigitFlap` must keep this in sync so
+    /// the resting flip face is pixel-identical to the static card.
+    nonisolated static func cornerRadius(height: CGFloat) -> CGFloat { height * 0.09 }
+}
+
+/// One flip card slot. Without a pending transition — and under Reduce
+/// Motion — it renders the unchanged static card face, so the resting and
+/// fallback appearance is exactly the pre-animation rendering. Otherwise the
+/// slot shows the mechanical flip choreography in `FlipDigitFlap`.
+struct AnimatedFlipDigit: View {
+
+    /// The settled digit for this slot (the presentation target). Only used
+    /// by the static render path; a flipping card draws from its transition.
+    let digit: String
+
+    /// The four-digit slot index (0..3), passed through for diagnostics.
+    let slot: Int
+
+    /// The per-slot flip instruction, or `nil` for the resting face.
+    let transition: FlipTransition?
+
+    let width: CGFloat
+    let height: CGFloat
+    let font: Font
+    let digitColor: Color
+    let palette: FlipCardPalette
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if let transition, !reduceMotion {
+            FlipDigitFlap(
+                slot: slot,
+                transition: transition,
+                width: width,
+                height: height,
+                font: font,
+                digitColor: digitColor,
+                palette: palette
+            )
+            // Identity keyed by the transition token: each flip mounts a
+            // fresh `FlipDigitFlap`, so its keyframe animator starts from
+            // the resting state (old digit flat, lower flap edge-on). This
+            // keeps the OLD digit visible until this card's own animation
+            // begins — a replaced transition on a card still resting in
+            // its previous end state would otherwise render the new digit
+            // for frames before the restarted animator covers it again
+            // (the "premature digit update").
+            .id(transition.token)
+        } else {
+            FlipDigitCard(
+                digit: digit,
+                width: width,
+                height: height,
+                font: font,
+                digitColor: digitColor,
+                palette: palette
+            )
+        }
+    }
+}
+
+/// The mechanical flip composition of one card, as five clipped layers:
+///
+/// 1. Static upper half of the target digit — revealed while the upper flap
+///    folds away (phase 1).
+/// 2. Static lower half of the previous digit — visible until the lower
+///    flap covers it (phase 2).
+/// 3. Upper flap: the previous digit's upper half, pivoting at its bottom
+///    edge (the seam), folding 0° → +90° — away from the viewer, so its
+///    projection shrinks into the card and the target's upper half is
+///    revealed progressively during the movement, without ever spilling
+///    beyond the card silhouette.
+/// 4. Lower flap: the target digit's lower half, pivoting at its top edge
+///    (the seam), unfolding -90° → 0° into place over the old lower half,
+///    likewise rotating away from the viewer.
+/// 5. The thin dividing line across the seam, identical to the static card.
+///
+/// Both flaps meet edge-on at the seam when phase 1 ends, so the phases
+/// join with no gap and no visible jump. No flap rotates past 90°, so no
+/// mirrored back face exists. Each half renders its digit once at full card
+/// height and clips to its region, which guarantees both halves reassemble
+/// into exactly one glyph — no duplicate or misaligned digits. The end
+/// state is visually identical to `FlipDigitCard`. Card identity is keyed to
+/// the transition token in `AnimatedFlipDigit`, so every flip mounts a fresh
+/// instance: its animator starts from the resting state (old digit flat,
+/// new digit hidden beneath the upper flap and edge-on lower flap) and no
+/// completion callbacks or cleanup timers are needed to reach the settled
+/// face.
+///
+/// The flaps rotate away from the viewer on purpose: with the effective
+/// perspective their toward-viewer projection is magnified mid-flap and
+/// spills far beyond the card silhouette (measured via a snapshot
+/// diagnostic of this exact composition). The away-direction keeps the
+/// whole flip contained in the card geometry, and `rotation3DEffect` does
+/// not affect SwiftUI layout size, so the window and the anchor stay fixed.
+/// No composite-level clipping is needed.
+private struct FlipDigitFlap: View {
+
+    let slot: Int
+    let transition: FlipTransition
+    let width: CGFloat
+    let height: CGFloat
+    let font: Font
+    let digitColor: Color
+    let palette: FlipCardPalette
+
+    /// Local trigger for the keyframe animator: fires exactly once per flip.
+    /// The view identity is keyed to the transition token (see
+    /// `AnimatedFlipDigit`), so `@State` — including this trigger — resets
+    /// when a new transition lands on the card; `.onAppear` then starts the
+    /// animation from the resting state.
+    @State private var animationToken: UInt64 = 0
+
+    var body: some View {
+        // IMPORTANT: `keyframeAnimator` wraps its *receiver view* as the
+        // base (the `PlaceholderContentView<Self>` of the content closure).
+        // Called unqualified it would wrap `self`, so building the base's
+        // view list would re-enter this very body → infinite
+        // `_makeViewList` recursion (stack overflow). The base must
+        // therefore be an explicit, finite view (`Color.clear`); the
+        // content closure replaces it with the flip composite.
+        Color.clear
+            .keyframeAnimator(initialValue: FlipProgress(), trigger: animationToken) { _, progress in
+                FlipFlapLayers(
+                    slot: slot,
+                    transition: transition,
+                    width: width,
+                    height: height,
+                    font: font,
+                    digitColor: digitColor,
+                    palette: palette,
+                    progress: progress
+                )
+                .frame(width: width, height: height, alignment: .top)
+                .overlay(
+                    RoundedRectangle(cornerRadius: FlipDigitCard.cornerRadius(height: height), style: .continuous)
+                        .strokeBorder(palette.border, lineWidth: 1)
+                )
+            } keyframes: { _ in
+                KeyframeTrack(\.topAngle) {
+                    // Stagger: hold the resting face until this card's turn.
+                    // A 1 ms floor prevents a zero-duration segment for the
+                    // first affected digit (delay 0); visually identical to
+                    // no pause.
+                    LinearKeyframe(0, duration: max(transition.delay, 0.001))
+                    CubicKeyframe(90, duration: FlipAnimationTiming.phaseDuration)
+                    // Edge-on at the seam while phase 2 runs.
+                    LinearKeyframe(90, duration: FlipAnimationTiming.phaseDuration)
+                }
+                KeyframeTrack(\.bottomAngle) {
+                    // Edge-on (behind the card plane) through the stagger
+                    // delay and phase 1.
+                    LinearKeyframe(-90, duration: max(transition.delay + FlipAnimationTiming.phaseDuration, 0.001))
+                    CubicKeyframe(0, duration: FlipAnimationTiming.phaseDuration)
+                }
+            }
+            .onAppear { animationToken &+= 1 }
+    }
+}
+
+/// The card layers at a given animated flip progress; the content view the
+/// keyframe animator drives. `nonisolated init` keeps the animator's
+/// `@Sendable` content closure constructible while the (MainActor) body
+/// still owns the rendering.
+private struct FlipFlapLayers: View {
+
+    let slot: Int
+    let transition: FlipTransition
+    let width: CGFloat
+    let height: CGFloat
+    let font: Font
+    let digitColor: Color
+    let palette: FlipCardPalette
+    let progress: FlipProgress
+
+    nonisolated init(
+        slot: Int,
+        transition: FlipTransition,
+        width: CGFloat,
+        height: CGFloat,
+        font: Font,
+        digitColor: Color,
+        palette: FlipCardPalette,
+        progress: FlipProgress
+    ) {
+        self.slot = slot
+        self.transition = transition
+        self.width = width
+        self.height = height
+        self.font = font
+        self.digitColor = digitColor
+        self.palette = palette
+        self.progress = progress
+
+        #if DEBUG
+        if flipTraceEnabled {
+            let stamp = Date.now.timeIntervalSince1970.truncatingRemainder(dividingBy: 1000)
+            print(String(format: "[flip %0.3f] slot=%d token=%llu from=%@ to=%@ top=%.2f bottom=%.2f", stamp, slot, transition.token, transition.from, transition.to, progress.topAngle, progress.bottomAngle))
+            fflush(stdout)
+        }
+        #endif
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            DigitHalf(digit: transition.to, isTop: true, width: width, height: height, font: font, digitColor: digitColor, background: palette.cardTop)
+            DigitHalf(digit: transition.from, isTop: false, width: width, height: height, font: font, digitColor: digitColor, background: palette.cardBottom)
+                .offset(y: height / 2)
+
+            DigitHalf(digit: transition.from, isTop: true, width: width, height: height, font: font, digitColor: digitColor, background: palette.cardTop)
+                .rotation3DEffect(
+                    .degrees(progress.topAngle),
+                    axis: (x: 1, y: 0, z: 0),
+                    anchor: .bottom,
+                    anchorZ: 0,
+                    perspective: FlipAnimationTiming.perspective
+                )
+
+            DigitHalf(digit: transition.to, isTop: false, width: width, height: height, font: font, digitColor: digitColor, background: palette.cardBottom)
+                .offset(y: height / 2)
+                .rotation3DEffect(
+                    .degrees(progress.bottomAngle),
+                    axis: (x: 1, y: 0, z: 0),
+                    anchor: .top,
+                    anchorZ: 0,
+                    perspective: FlipAnimationTiming.perspective
+                )
+
+            Rectangle()
+                .fill(palette.divider)
+                .frame(height: 1)
+                .position(x: width / 2, y: height / 2)
+        }
+    }
+}
+
+/// One clipped half of a rendered card — background plus digit, no divider
+/// and no border (those belong to the card, not the half). The digit renders
+/// at full card height once and is clipped to this half by an outer
+/// half-height frame, so upper and lower pieces are guaranteed to
+/// reassemble into a single undistorted glyph.
+/// The full-card rounded silhouette is applied *before* the half clip, which
+/// yields rounded outer card corners and straight seam-side corners on every
+/// layer, including the rotating flaps.
+private struct DigitHalf: View {
+
+    let digit: String
+    let isTop: Bool
+    let width: CGFloat
+    let height: CGFloat
+    let font: Font
+    let digitColor: Color
+    let background: Color
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(background)
+            Text(digit)
+                .font(font)
+                .monospacedDigit()
+                .foregroundStyle(digitColor)
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: FlipDigitCard.cornerRadius(height: height), style: .continuous))
+        .frame(width: width, height: height / 2, alignment: isTop ? .top : .bottom)
+        .clipped()
+    }
 }
 
 /// The colon between the hour and minute card groups, drawn as two dots so

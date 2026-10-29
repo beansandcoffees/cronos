@@ -7,6 +7,23 @@ import AppKit
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared
+    #if DEBUG
+    print("[main-start] args=\(CommandLine.arguments)"); fflush(stdout)
+    #endif
+
+    // Development-only flip animation demo (`--flip-demo`), see
+    // FlipDemoSupport.swift. It runs before the production clock is created
+    // so it never interferes with the real clock window, and it only exists
+    // in DEBUG builds.
+    #if DEBUG
+    if FlipDemo.isRequested() {
+        app.setActivationPolicy(.accessory)
+        FlipDemo.run()
+        app.run()
+        return
+    }
+    #endif
+
     let delegate = AppDelegate()
     app.delegate = delegate
 
