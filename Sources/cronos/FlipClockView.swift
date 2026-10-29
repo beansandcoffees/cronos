@@ -118,7 +118,7 @@ struct FlipCardPalette {
 /// Animation note: each digit is a separate `AnimatedFlipDigit` with a
 /// stable slot. Time changes are detected by comparing the previous and the
 /// current digit representation (`FlipAnimationLogic`); only changed
-/// digits receive a staggered `FlipTransition` and run the mechanical flip
+/// digits receive a staggered `FlipTransition` and run the continuum flip
 /// in `FlipDigitFlap`. Unchanged digits keep rendering the identical static
 /// card face (`FlipDigitCard`), so a transition — minute or second — never
 /// disturbs the other cards, the colons, the AM/PM indicator, or the layout.
@@ -434,7 +434,7 @@ struct FlipDigitCard: View {
 /// One flip card slot. Without a pending transition — and under Reduce
 /// Motion — it renders the unchanged static card face, so the resting and
 /// fallback appearance is exactly the pre-animation rendering. Otherwise the
-/// slot shows the mechanical flip choreography in `FlipDigitFlap`.
+/// slot shows the continuum flip choreography in `FlipDigitFlap`.
 struct AnimatedFlipDigit: View {
 
     /// The settled digit for this slot (the presentation target). Only used
@@ -494,12 +494,12 @@ struct AnimatedFlipDigit: View {
     }
 }
 
-/// The mechanical flip composition of one card, as five clipped layers:
+/// The flip composition of one card, as five clipped layers:
 ///
 /// 1. Static upper half of the target digit — revealed while the upper flap
-///    folds away (phase 1).
+///    folds away (first segment of the timeline).
 /// 2. Static lower half of the previous digit — visible until the lower
-///    flap covers it (phase 2).
+///    flap covers it.
 /// 3. Upper flap: the previous digit's upper half, pivoting at its bottom
 ///    edge (the seam), folding 0° → +90° — away from the viewer, so its
 ///    projection shrinks into the card and the target's upper half is
@@ -510,17 +510,19 @@ struct AnimatedFlipDigit: View {
 ///    likewise rotating away from the viewer.
 /// 5. The thin dividing line across the seam, identical to the static card.
 ///
-/// Both flaps meet edge-on at the seam when phase 1 ends, so the phases
-/// join with no gap and no visible jump. No flap rotates past 90°, so no
-/// mirrored back face exists. Each half renders its digit once at full card
-/// height and clips to its region, which guarantees both halves reassemble
-/// into exactly one glyph — no duplicate or misaligned digits. The end
-/// state is visually identical to `FlipDigitCard`. Card identity is keyed to
-/// the transition token in `AnimatedFlipDigit`, so every flip mounts a fresh
-/// instance: its animator starts from the resting state (old digit flat,
-/// new digit hidden beneath the upper flap and edge-on lower flap) and no
-/// completion callbacks or cleanup timers are needed to reach the settled
-/// face.
+/// The choreography is one continuous overlapping timeline: the lower flap
+/// starts unfolding (~45 %) while the upper flap is still folding (until
+/// ~55 %), so the card never rests mid-flip — the upper fold drops onto
+/// the seam exactly as the lower flap unfolds beneath it. No flap rotates
+/// past 90°, so no mirrored back face exists. Each half renders its digit
+/// once at full card height and clips to its region, which guarantees both
+/// halves reassemble into exactly one glyph — no duplicate or misaligned
+/// digits. The end state is visually identical to `FlipDigitCard`. Card
+/// identity is keyed to the transition token in `AnimatedFlipDigit`, so
+/// every flip mounts a fresh instance: its animator starts from the
+/// resting state (old digit flat, new digit hidden beneath the upper flap
+/// and edge-on lower flap) and no completion callbacks or cleanup timers
+/// are needed to reach the settled face.
 ///
 /// The flaps rotate away from the viewer on purpose: with the effective
 /// perspective their toward-viewer projection is magnified mid-flap and
@@ -557,22 +559,7 @@ private struct FlipDigitFlap: View {
         // content closure replaces it with the flip composite.
         Color.clear
             .keyframeAnimator(initialValue: FlipProgress(), trigger: animationToken) { _, progress in
-                FlipFlapLayers(
-                    slot: slot,
-                    transition: transition,
-                    width: width,
-                    height: height,
-                    font: font,
-                    digitColor: digitColor,
-                    palette: palette,
-                    verticalOffset: verticalOffset,
-                    progress: progress
-                )
-                .frame(width: width, height: height, alignment: .top)
-                .overlay(
-                    RoundedRectangle(cornerRadius: FlipDigitCard.cornerRadius(height: height), style: .continuous)
-                        .strokeBorder(palette.border, lineWidth: 1)
-                )
+                flipComposite(progress)
             } keyframes: { _ in
                 KeyframeTrack(\.topAngle) {
                     // Stagger: hold the resting face until this card's turn.
@@ -580,18 +567,45 @@ private struct FlipDigitFlap: View {
                     // first affected digit (delay 0); visually identical to
                     // no pause.
                     LinearKeyframe(0, duration: max(transition.delay, 0.001))
-                    CubicKeyframe(90, duration: FlipAnimationTiming.phaseDuration)
-                    // Edge-on at the seam while phase 2 runs.
-                    LinearKeyframe(90, duration: FlipAnimationTiming.phaseDuration)
+                    // Fold away 0° → +90°, accelerating into the seam.
+                    LinearKeyframe(90, duration: FlipAnimationTiming.topDuration, timingCurve: .easeIn)
+                    // Hold edge-on until the timeline end; the flap is
+                    // invisible there, keeping the track well-formed.
+                    LinearKeyframe(90, duration: FlipAnimationTiming.topTailDuration)
                 }
                 KeyframeTrack(\.bottomAngle) {
                     // Edge-on (behind the card plane) through the stagger
-                    // delay and phase 1.
-                    LinearKeyframe(-90, duration: max(transition.delay + FlipAnimationTiming.phaseDuration, 0.001))
-                    CubicKeyframe(0, duration: FlipAnimationTiming.phaseDuration)
+                    // delay AND the pre-overlap stretch of the upper flap's
+                    // run — the lower flap starts only at ~45 %, so no new
+                    // digit can appear before its own movement.
+                    LinearKeyframe(-90, duration: max(transition.delay + FlipAnimationTiming.bottomStart, 0.001))
+                    // Unfold −90° → 0°: fast start, soft landing.
+                    LinearKeyframe(0, duration: FlipAnimationTiming.bottomDuration, timingCurve: .easeOut)
                 }
             }
             .onAppear { animationToken &+= 1 }
+    }
+
+    /// The decorated flip composite. `nonisolated` matches the animator's
+    /// `@Sendable` content closure; it reads only the immutable view
+    /// properties (same context as `FlipFlapLayers`' nonisolated init).
+    nonisolated private func flipComposite(_ progress: FlipProgress) -> some View {
+        FlipFlapLayers(
+            slot: slot,
+            transition: transition,
+            width: width,
+            height: height,
+            font: font,
+            digitColor: digitColor,
+            palette: palette,
+            verticalOffset: verticalOffset,
+            progress: progress
+        )
+        .frame(width: width, height: height, alignment: .top)
+        .overlay(
+            RoundedRectangle(cornerRadius: FlipDigitCard.cornerRadius(height: height), style: .continuous)
+                .strokeBorder(palette.border, lineWidth: 1)
+        )
     }
 }
 

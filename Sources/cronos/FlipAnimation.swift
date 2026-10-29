@@ -7,14 +7,53 @@ import Foundation
 let flipTraceEnabled = CommandLine.arguments.contains("--flip-trace")
 #endif
 
-/// Timing constants of the mechanical flip animation. Internal so later UX
-/// refinements can adjust them without touching any user-facing setting.
+/// Timing constants of the flip animation (continuum choreography).
+/// Internal so UX refinements can adjust them without touching any
+/// user-facing setting.
+///
+/// The choreography is one continuous downward-unfolding timeline, not two
+/// sequential phases: both flaps pivot at the seam and rotate away from
+/// the viewer, and the movements overlap so the card never rests mid-flip
+/// (see `FlipDigitFlap` for the full rationale).
 enum FlipAnimationTiming {
 
-    /// Duration of one flip phase. A card flips in two phases — the upper
-    /// flap folds down to the seam, then the lower flap unfolds into place —
-    /// so the total per-digit animation is twice this value (~600 ms).
-    static let phaseDuration: Double = 0.30
+    /// Total per-card duration of one flip: a single continuous run
+    /// (~320 ms), not two sequential 300 ms phases.
+    static let totalDuration: Double = 0.32
+
+    /// Upper flap folds away over the first 55 % of the timeline
+    /// (ease-in: gravity accelerates it into the seam, no abrupt brake at
+    /// 90°).
+    static let topEndFraction: Double = 0.55
+
+    /// Lower flap begins unfolding at 45 %, overlapping the upper flap's
+    /// final stretch (~10 % of the timeline), and runs with ease-out
+    /// (fast start, soft landing).
+    static let bottomStartFraction: Double = 0.45
+
+    /// Upper flap duration (`0.32 × 0.55 ≈ 0.176 s`).
+    static var topDuration: Double { totalDuration * topEndFraction }
+
+    /// Lower flap start offset from the stagger delay
+    /// (`0.32 × 0.45 ≈ 0.144 s`).
+    static var bottomStart: Double { totalDuration * bottomStartFraction }
+
+    /// Lower flap duration (from `bottomStart` to `totalDuration`; equal to
+    /// `topDuration` here by construction — both travel the same ±90°).
+    static var bottomDuration: Double { totalDuration - bottomStart }
+
+    /// Upper flap holds edge-on for this long while the lower flap finishes
+    /// (its motion is invisible there, so the hold is only for a well-formed
+    /// track that spans the full timeline).
+    static var topTailDuration: Double { totalDuration - topDuration }
+
+    /// Upper flap's reached angle at the end of its run: edge-on. Rotating
+    /// never goes past +90°, so no mirrored back face is needed and the
+    /// projection stays inside the card.
+    static let topEndAngle: Double = 90
+
+    /// Lower flap's reached angle at the end of its run: resting face.
+    static let bottomEndAngle: Double = 0
 
     /// Delay between the animation starts of affected digits, progressing
     /// left to right. Only digits that actually change participate; all of
@@ -23,9 +62,7 @@ enum FlipAnimationTiming {
 
     /// Perspective depth for `rotation3DEffect` (1.0 = no perspective).
     /// A value below 1 tilts the near edges of the rotating flaps slightly
-    /// toward the viewer. Starting value, subject to manual visual tuning —
-    /// it may also be reduced toward 1.0 to eliminate any perceived flap
-    /// overhang beyond the card bounds (the layout itself never changes).
+    /// toward the viewer.
     static let perspective: Double = 0.7
 }
 
@@ -36,9 +73,8 @@ enum FlipAnimationTiming {
 /// the card instead of being magnified beyond it, which keeps the whole
 /// animation contained in the existing card geometry (no out-of-card spill,
 /// no perspective distortion of the found digits). Neither flap ever
-/// rotates past 90°, which keeps both edge-on at the end of phase one — no
-/// mirrored back face needs to be faked, and the two phases join without a
-/// visible gap.
+/// rotates past 90°, which keeps the fold contained, and the two
+/// movements overlap so there is no resting moment mid-flip.
 struct FlipProgress: Equatable {
 
     /// Upper-flap rotation. 0° = flat resting face, +90° = folded away
