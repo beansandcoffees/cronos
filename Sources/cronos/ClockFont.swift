@@ -56,11 +56,31 @@ enum ClockFontWeight: String, CaseIterable, Identifiable {
 /// SF Mono is intentionally not resolved by name: it is produced through the
 /// guaranteed `monospacedSystemFont` API (exposed here as the `.monospaced`
 /// system design), which exists on every supported macOS version.
+///
+/// The seven native families beyond the original five were verified twice:
+/// they appear in Apple's official font lists for macOS Sonoma and Sequoia,
+/// and every `nativeFamilyName` below resolves through `NSFont(name:)` from
+/// the OS-bundled files (`/System/Library/Fonts[Supplemental]`). Weight
+/// mapping was verified empirically: for every offered semantic weight,
+/// CoreText resolves the closest face the family provides (e.g. Futura
+/// Regular → `Futura-Medium`, Avenir Next Condensed Semibold →
+/// `AvenirNextCondensed-DemiBold`, Helvetica Neue Medium →
+/// `HelveticaNeue-Medium`). Weights without a genuine face (Helvetica Neue
+/// Semibold, Futura Medium/Semibold/Heavy, Didot/Georgia Medium+) are not
+/// offered, so the picker never silently substitutes a heavier or lighter
+/// face.
 enum ClockFontFamily: String, CaseIterable, Identifiable {
     case system
     case sfMono
     case menlo
     case avenirNext
+    case avenirNextCondensed
+    case helveticaNeue
+    case futura
+    case gillSans
+    case didot
+    case georgia
+    case americanTypewriter
     case dinAlternate
 
     var id: String { rawValue }
@@ -71,17 +91,33 @@ enum ClockFontFamily: String, CaseIterable, Identifiable {
         case .sfMono: "SF Mono"
         case .menlo: "Menlo"
         case .avenirNext: "Avenir Next"
+        case .avenirNextCondensed: "Avenir Next Condensed"
+        case .helveticaNeue: "Helvetica Neue"
+        case .futura: "Futura"
+        case .gillSans: "Gill Sans"
+        case .didot: "Didot"
+        case .georgia: "Georgia"
+        case .americanTypewriter: "American Typewriter"
         case .dinAlternate: "DIN Alternate"
         }
     }
 
     /// PostScript family name, or `nil` when the face is produced through a
-    /// guaranteed system API instead of a font name.
-    private var nativeFamilyName: String? {
+    /// guaranteed system API instead of a font name. All names resolve from
+    /// the OS-bundled font files on stock macOS 14 and 15.
+    /// Internal (not private) so the curated-font tests can verify it.
+    var nativeFamilyName: String? {
         switch self {
         case .system, .sfMono: nil
         case .menlo: "Menlo"
         case .avenirNext: "Avenir Next"
+        case .avenirNextCondensed: "Avenir Next Condensed"
+        case .helveticaNeue: "Helvetica Neue"
+        case .futura: "Futura"
+        case .gillSans: "Gill Sans"
+        case .didot: "Didot"
+        case .georgia: "Georgia"
+        case .americanTypewriter: "American Typewriter"
         case .dinAlternate: "DIN Alternate"
         }
     }
@@ -93,19 +129,43 @@ enum ClockFontFamily: String, CaseIterable, Identifiable {
         return NSFont(name: name, size: 12) != nil
     }
 
+    /// Vertical flip-clock adjustment as a fraction of the digit font size,
+    /// 0 for every family except Georgia. Georgia ships old-style (text)
+    /// figures only — no lining variant and no font feature to switch to
+    /// one — so the digit bodies hang below the vertical line-box center
+    /// that the flip card centers on (verified against the live app: the
+    /// x-height digits cross the seam at ~64% of their ink height, versus
+    /// ~50% for lining families). A small upward shift re-centers the
+    /// figure set around the seam without touching card geometry, and it
+    /// applies identically to static cards and animated flaps.
+    var flipDigitVerticalOffsetRatio: CGFloat {
+        self == .georgia ? -0.07 : 0
+    }
+
+    /// The offset in points for a given digit font size.
+    func flipDigitVerticalOffset(for digitFontSize: CGFloat) -> CGFloat {
+        flipDigitVerticalOffsetRatio * digitFontSize
+    }
+
     /// The families actually installed on this Mac, used to populate the
     /// Settings picker so unavailable faces are never offered.
     static var availableFamilies: [ClockFontFamily] {
         allCases.filter { $0.isAvailable }
     }
 
-    /// Weights the family actually provides on stock macOS. The Settings
-    /// weight picker shows only these, and persisted weights are clamped
-    /// here when the family changes.
+    /// Weights the family actually provides on stock macOS, verified against
+    /// the real installed faces (`NSFontManager.availableMembers`). The
+    /// Settings weight picker shows only these, and persisted weights are
+    /// clamped here when the family changes. Weights whose closest face
+    /// would be a silent substitute are not offered (e.g. Helvetica Neue has
+    /// no Semibold face, Didot/Georgia only Regular and Bold).
     var supportedWeights: [ClockFontWeight] {
         switch self {
-        case .system, .sfMono, .avenirNext: ClockFontWeight.allCases
-        case .menlo: [.regular, .bold]
+        case .system, .sfMono, .avenirNext, .avenirNextCondensed: ClockFontWeight.allCases
+        case .menlo, .futura: [.regular, .bold]
+        case .helveticaNeue: [.regular, .medium, .bold]
+        case .gillSans, .americanTypewriter: [.regular, .semibold, .bold]
+        case .didot, .georgia: [.regular, .bold]
         case .dinAlternate: [.bold]
         }
     }
@@ -129,7 +189,7 @@ enum ClockFontFamily: String, CaseIterable, Identifiable {
         case .sfMono:
             // Guaranteed system API — never resolved by font name.
             return .system(size: size, weight: weight.swiftUIWeight, design: .monospaced)
-        case .menlo, .avenirNext, .dinAlternate:
+        case .menlo, .avenirNext, .avenirNextCondensed, .helveticaNeue, .futura, .gillSans, .didot, .georgia, .americanTypewriter, .dinAlternate:
             guard let name = nativeFamilyName, isAvailable else {
                 // Graceful fallback when the face is missing on this Mac.
                 return .system(size: size, weight: weight.swiftUIWeight, design: design)

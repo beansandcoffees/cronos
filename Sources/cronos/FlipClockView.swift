@@ -173,6 +173,15 @@ struct FlipClockView: View {
     /// Font for the AM/PM indicator, composed by the caller.
     let indicatorFont: Font
 
+    /// Proportional vertical adjustment of the digit glyph inside the card
+    /// (fractions of the digit font size), composed by the caller from the
+    /// time font family. Georgia's text figures need a small upward shift
+    /// so the figure set centers on the card seam like lining families do;
+    /// every other family uses 0. The same offset applies to the static
+    /// card face and to every animated flap layer, so the resting and the
+    /// split rendering stay pixel-identical.
+    var digitVerticalOffset: CGFloat = 0
+
     @Environment(\.colorScheme) private var colorScheme
 
     /// Reduce Motion: flips snap straight to the new digit and keep the
@@ -327,7 +336,6 @@ struct FlipClockView: View {
                     digitPair(base: 4, presented: presented, width: width, height: height)
                 }
             }
-
             if let meridiem {
                 Text(meridiem)
                     .font(indicatorFont)
@@ -361,8 +369,8 @@ struct FlipClockView: View {
     /// the hour, minute, and second groups — there is no per-group variant.
     @ViewBuilder
     private func digitPair(base: Int, presented: [String], width: CGFloat, height: CGFloat) -> some View {
-        AnimatedFlipDigit(digit: presented[base], slot: base, transition: transition(at: base), width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
-        AnimatedFlipDigit(digit: presented[base + 1], slot: base + 1, transition: transition(at: base + 1), width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
+        AnimatedFlipDigit(digit: presented[base], slot: base, transition: transition(at: base), width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette, verticalOffset: digitVerticalOffset)
+        AnimatedFlipDigit(digit: presented[base + 1], slot: base + 1, transition: transition(at: base + 1), width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette, verticalOffset: digitVerticalOffset)
     }
 
     /// The full current time as one coherent accessibility string, including
@@ -387,6 +395,10 @@ struct FlipDigitCard: View {
     let digitColor: Color
     let palette: FlipCardPalette
 
+    /// Vertical glyph adjustment; identical to the animated flap so resting
+    /// and flipping faces render the digit at the same position.
+    let verticalOffset: CGFloat
+
     var body: some View {
         ZStack {
             HStack(spacing: 0) {
@@ -398,6 +410,7 @@ struct FlipDigitCard: View {
                 .font(font)
                 .monospacedDigit()
                 .foregroundStyle(digitColor)
+                .offset(y: verticalOffset)
 
             Rectangle()
                 .fill(palette.divider)
@@ -440,6 +453,10 @@ struct AnimatedFlipDigit: View {
     let digitColor: Color
     let palette: FlipCardPalette
 
+    /// Vertical glyph adjustment shared by the static and the animated
+    /// rendering path (see `FlipClockView.digitVerticalOffset`).
+    let verticalOffset: CGFloat
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -451,7 +468,8 @@ struct AnimatedFlipDigit: View {
                 height: height,
                 font: font,
                 digitColor: digitColor,
-                palette: palette
+                palette: palette,
+                verticalOffset: verticalOffset
             )
             // Identity keyed by the transition token: each flip mounts a
             // fresh `FlipDigitFlap`, so its keyframe animator starts from
@@ -469,7 +487,8 @@ struct AnimatedFlipDigit: View {
                 height: height,
                 font: font,
                 digitColor: digitColor,
-                palette: palette
+                palette: palette,
+                verticalOffset: verticalOffset
             )
         }
     }
@@ -519,6 +538,7 @@ private struct FlipDigitFlap: View {
     let font: Font
     let digitColor: Color
     let palette: FlipCardPalette
+    let verticalOffset: CGFloat
 
     /// Local trigger for the keyframe animator: fires exactly once per flip.
     /// The view identity is keyed to the transition token (see
@@ -545,6 +565,7 @@ private struct FlipDigitFlap: View {
                     font: font,
                     digitColor: digitColor,
                     palette: palette,
+                    verticalOffset: verticalOffset,
                     progress: progress
                 )
                 .frame(width: width, height: height, alignment: .top)
@@ -587,6 +608,7 @@ private struct FlipFlapLayers: View {
     let font: Font
     let digitColor: Color
     let palette: FlipCardPalette
+    let verticalOffset: CGFloat
     let progress: FlipProgress
 
     nonisolated init(
@@ -597,6 +619,7 @@ private struct FlipFlapLayers: View {
         font: Font,
         digitColor: Color,
         palette: FlipCardPalette,
+        verticalOffset: CGFloat,
         progress: FlipProgress
     ) {
         self.slot = slot
@@ -606,6 +629,7 @@ private struct FlipFlapLayers: View {
         self.font = font
         self.digitColor = digitColor
         self.palette = palette
+        self.verticalOffset = verticalOffset
         self.progress = progress
 
         #if DEBUG
@@ -619,11 +643,11 @@ private struct FlipFlapLayers: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            DigitHalf(digit: transition.to, isTop: true, width: width, height: height, font: font, digitColor: digitColor, background: palette.cardTop)
-            DigitHalf(digit: transition.from, isTop: false, width: width, height: height, font: font, digitColor: digitColor, background: palette.cardBottom)
+            DigitHalf(digit: transition.to, isTop: true, width: width, height: height, font: font, digitColor: digitColor, background: palette.cardTop, verticalOffset: verticalOffset)
+            DigitHalf(digit: transition.from, isTop: false, width: width, height: height, font: font, digitColor: digitColor, background: palette.cardBottom, verticalOffset: verticalOffset)
                 .offset(y: height / 2)
 
-            DigitHalf(digit: transition.from, isTop: true, width: width, height: height, font: font, digitColor: digitColor, background: palette.cardTop)
+            DigitHalf(digit: transition.from, isTop: true, width: width, height: height, font: font, digitColor: digitColor, background: palette.cardTop, verticalOffset: verticalOffset)
                 .rotation3DEffect(
                     .degrees(progress.topAngle),
                     axis: (x: 1, y: 0, z: 0),
@@ -632,7 +656,7 @@ private struct FlipFlapLayers: View {
                     perspective: FlipAnimationTiming.perspective
                 )
 
-            DigitHalf(digit: transition.to, isTop: false, width: width, height: height, font: font, digitColor: digitColor, background: palette.cardBottom)
+            DigitHalf(digit: transition.to, isTop: false, width: width, height: height, font: font, digitColor: digitColor, background: palette.cardBottom, verticalOffset: verticalOffset)
                 .offset(y: height / 2)
                 .rotation3DEffect(
                     .degrees(progress.bottomAngle),
@@ -668,6 +692,11 @@ private struct DigitHalf: View {
     let digitColor: Color
     let background: Color
 
+    /// Vertical glyph adjustment; identical to the static card face so the
+    /// digit piece that crosses the seam is at the exact same position in
+    /// every flap layer (see `FlipClockView.digitVerticalOffset`).
+    let verticalOffset: CGFloat
+
     var body: some View {
         ZStack {
             Rectangle()
@@ -676,6 +705,7 @@ private struct DigitHalf: View {
                 .font(font)
                 .monospacedDigit()
                 .foregroundStyle(digitColor)
+                .offset(y: verticalOffset)
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: FlipDigitCard.cornerRadius(height: height), style: .continuous))

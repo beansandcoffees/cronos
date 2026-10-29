@@ -169,6 +169,9 @@ struct ClockView: View {
             indicatorFont: settings.timeFontFamily.timeFont(
                 size: FlipClockLayout.indicatorFontSize(for: settings.timeFontSize),
                 weight: .semibold
+            ),
+            digitVerticalOffset: settings.timeFontFamily.flipDigitVerticalOffset(
+                for: FlipClockLayout.digitFontSize(for: settings.timeFontSize)
             )
         )
     }
