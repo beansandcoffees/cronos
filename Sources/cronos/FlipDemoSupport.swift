@@ -13,20 +13,28 @@ import SwiftUI
 //     swift run cronos --flip-demo
 //
 // A small window replays representative digit transitions in sequence —
-// one-digit minute flip, two-digit minute flip, four-digit flip, midnight —
-// each start value is shown briefly before the flip, so the 35 ms stagger
-// ordering can be observed per case. The caption names the current case.
+// one-digit minute flip, two-digit minute flip, four-digit flip, midnight,
+// and the seconds cases (one-second flip, two-second rollover, minute and
+// hour rollover with seconds) — each start value is shown briefly before
+// the flip, so the 35 ms stagger ordering can be observed per case.
+// The caption names the current case.
 
 @MainActor
 final class FlipDemo: NSObject, NSWindowDelegate {
 
     /// Representative transitions: caption, start time, and target time as
-    /// four-digit strings (hour two digits + minute two digits).
+    /// `HH:MM` (four-digit face) or `HH:MM:SS` (six-digit face) strings.
     private static let cases: [(label: String, from: String, to: String)] = [
         ("01 one-digit minute: 14:32 → 14:33", "14:32", "14:33"),
         ("02 two-digit minute: 14:39 → 14:40", "14:39", "14:40"),
         ("03 four digits: 19:59 → 20:00", "19:59", "20:00"),
         ("04 midnight: 23:59 → 00:00", "23:59", "00:00"),
+        ("05 one-digit second: 17:12:34 → 17:12:35", "17:12:34", "17:12:35"),
+        ("06 seconds 09 → 10: 17:12:39 → 17:12:40", "17:12:39", "17:12:40"),
+        ("07 seconds 59 → 00: 17:12:59 → 17:12:00", "17:12:59", "17:12:00"),
+        ("08 minute with seconds: 17:12:34 → 17:13:35", "17:12:34", "17:13:35"),
+        ("09 hour with seconds: 17:59:59 → 18:00:00", "17:59:59", "18:00:00"),
+        ("10 seconds + midnight: 23:59:59 → 00:00:00", "23:59:59", "00:00:00"),
     ]
 
     /// `true` when the demo is requested via the `--flip-demo` launch
@@ -96,9 +104,13 @@ private struct FlipDemoView: View {
 
     private var current: (label: String, from: String, to: String) { cases[displayIndex / 2 % cases.count] }
 
-    private var clock: (hours: String, minutes: String) {
+    private var clock: (hours: String, minutes: String, seconds: String?) {
         let value = (displayIndex % 2 == 0) ? current.from : current.to
-        return (String(value.prefix(2)), String(value.suffix(2)))
+        // `HH:MM` cases drive the four-card face; `HH:MM:SS` cases the
+        // six-card face. Both run through the same FlipClockView path as
+        // the production clock.
+        let parts = value.components(separatedBy: ":")
+        return (parts[0], parts[1], parts.count > 2 ? parts[2] : nil)
     }
 
     /// Comfortable demo size for observing the flap motion.
@@ -114,6 +126,7 @@ private struct FlipDemoView: View {
             FlipClockView(
                 hours: clock.hours,
                 minutes: clock.minutes,
+                seconds: clock.seconds,
                 meridiem: nil,
                 theme: .light,
                 customCardColor: AppearanceSettings.defaultFlipCardColor,
@@ -139,7 +152,7 @@ private struct FlipDemoView: View {
         #if DEBUG
         .onChange(of: displayIndex) { _, newIndex in
             let stamp = Date.now.timeIntervalSince1970.truncatingRemainder(dividingBy: 1000)
-            print(String(format: "[demo %0.3f] displayIndex=%d clock=%@", stamp, newIndex, clock.hours + clock.minutes))
+            print(String(format: "[demo %0.3f] displayIndex=%d clock=%@", stamp, newIndex, [clock.hours, clock.minutes, clock.seconds].compactMap { $0 }.joined(separator: ":")))
             fflush(stdout)
         }
         #endif

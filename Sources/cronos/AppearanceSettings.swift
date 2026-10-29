@@ -55,6 +55,7 @@ final class AppearanceSettings: ObservableObject {
         static let dateLetterSpacing = "appearance.dateLetterSpacing"
         static let flipCardSpacing = "appearance.flipCardSpacing"
         static let flipCardBorderColor = "appearance.flipCardBorderColor"
+        static let showSeconds = "appearance.showSeconds"
     }
 
     /// Legacy font-size key from before time and date sizes were split.
@@ -145,6 +146,11 @@ final class AppearanceSettings: ObservableObject {
         showDate = defaults.object(forKey: Keys.showDate) == nil
             ? true
             : defaults.bool(forKey: Keys.showDate)
+        // Seconds display: off by default so existing installations keep
+        // their current appearance and minute-based behavior.
+        showSeconds = defaults.object(forKey: Keys.showSeconds) == nil
+            ? false
+            : defaults.bool(forKey: Keys.showSeconds)
         dateFormat = DateFormatStyle(rawValue: defaults.string(forKey: Keys.dateFormat) ?? "") ?? .short
         is24Hour = defaults.object(forKey: Keys.is24Hour) == nil
             ? true
@@ -243,6 +249,17 @@ final class AppearanceSettings: ObservableObject {
     @Published var spacing: Double { didSet { defaults.set(spacing, forKey: Keys.spacing) } }
 
     @Published var showDate: Bool { didSet { defaults.set(showDate, forKey: Keys.showDate) } }
+
+    /// Optional seconds display for both clock styles. Toggling changes the
+    /// time format pattern, so the cached formatters are dropped for an
+    /// immediate re-format.
+    @Published var showSeconds: Bool {
+        didSet {
+            guard oldValue != showSeconds else { return }
+            defaults.set(showSeconds, forKey: Keys.showSeconds)
+            invalidateFormatters()
+        }
+    }
 
     @Published var dateFormat: DateFormatStyle {
         didSet {
@@ -370,13 +387,20 @@ final class AppearanceSettings: ObservableObject {
     /// The time uses an explicit, deterministic 12/24-hour layout so digits
     /// and layout never depend on system preferences, but keeps the effective
     /// system locale for the `a` meridiem symbols ("AM/PM" in the user's
-    /// language) and regional digit rendering.
+    /// language) and regional digit rendering. The optional seconds display
+    /// extends the same pattern (no separate typography): `HH:mm` /
+    /// `HH:mm:ss` in 24-hour mode, `h:mm a` / `h:mm:ss a` in 12-hour mode.
     private func rebuildTimeFormatter() {
         let formatter = DateFormatter()
         formatter.locale = Self.effectiveLocale()
         formatter.timeZone = .current
         formatter.isLenient = true
-        formatter.dateFormat = is24Hour ? "HH:mm" : "h:mm a"
+        switch (is24Hour, showSeconds) {
+        case (true, false):  formatter.dateFormat = "HH:mm"
+        case (true, true):   formatter.dateFormat = "HH:mm:ss"
+        case (false, false): formatter.dateFormat = "h:mm a"
+        case (false, true):  formatter.dateFormat = "h:mm:ss a"
+        }
         timeFormatter = formatter
     }
 
@@ -440,6 +464,15 @@ final class AppearanceSettings: ObservableObject {
         }
         let minute = calendar.component(.minute, from: date)
         return (String(format: "%02d", hour), String(format: "%02d", minute))
+    }
+
+    /// Fixed two-digit seconds component for the flip clock's optional
+    /// second card group ("07"), read from the calendar in the current time
+    /// zone. The seconds digits are locale-independent, like hours/minutes.
+    func flipSecondsComponent(for date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return String(format: "%02d", calendar.component(.second, from: date))
     }
 
     func dateText(for date: Date) -> String {

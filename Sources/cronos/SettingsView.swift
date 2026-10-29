@@ -6,8 +6,8 @@ import SwiftUI
 /// - **Cards** (Flip only) — card appearance, custom card color, border
 ///   color, and card spacing.
 /// - **Time** — time typography (family, weight, size), digital-only letter
-///   spacing, time color, time format, and the one-time "Apply to Date"
-///   action.
+///   spacing, time color, time format, the optional seconds display, and
+///   the one-time "Apply to Date" action.
 /// - **Date** — date visibility and typography, date letter spacing, date
 ///   color, date format, distance from the time, and the one-time
 ///   "Apply to Time" action.
@@ -117,6 +117,11 @@ struct SettingsView: View {
                     .labelsHidden()
                     .pickerStyle(.segmented)
                     .fixedSize()
+                }
+
+                LabeledContent("Show Seconds") {
+                    Toggle("", isOn: $settings.showSeconds)
+                        .labelsHidden()
                 }
 
                 LabeledContent("Apply to Date") {

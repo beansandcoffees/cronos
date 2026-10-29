@@ -105,21 +105,23 @@ struct FlipCardPalette {
     }
 }
 
-/// The split-flap clock face: four digit cards and a colon. The area
-/// outside the cards is fully transparent so the clock blends into the
-/// wallpaper like the digital face.
+/// The split-flap clock face: four digit cards and a colon (six cards and
+/// a second colon when seconds are displayed). The area outside the cards
+/// is fully transparent so the clock blends into the wallpaper like the
+/// digital face.
 ///
-/// The face always shows four digits, including a leading zero for
+/// The face always shows a fixed digit count, including a leading zero for
 /// single-digit hours in 12-hour mode ("03:45"), so card dimensions and the
-/// layout never change with the time.
+/// layout never change with the time. With seconds enabled the same rules
+/// produce a fixed six-digit layout ("03:45:07").
 ///
 /// Animation note: each digit is a separate `AnimatedFlipDigit` with a
 /// stable slot. Time changes are detected by comparing the previous and the
-/// current four-digit representation (`FlipAnimationLogic`); only changed
+/// current digit representation (`FlipAnimationLogic`); only changed
 /// digits receive a staggered `FlipTransition` and run the mechanical flip
 /// in `FlipDigitFlap`. Unchanged digits keep rendering the identical static
-/// card face (`FlipDigitCard`), so a minute transition never disturbs the
-/// other cards, the colon, the AM/PM indicator, or the layout.
+/// card face (`FlipDigitCard`), so a transition — minute or second — never
+/// disturbs the other cards, the colons, the AM/PM indicator, or the layout.
 struct FlipClockView: View {
 
     /// Two-digit hour, leading zero included.
@@ -127,6 +129,12 @@ struct FlipClockView: View {
 
     /// Two-digit minute, leading zero included.
     let minutes: String
+
+    /// Two-digit second, leading zero included (`"07"`), or `nil` when the
+    /// seconds display is off. `nil` renders the original four-card layout;
+    /// a value adds the second card group and colon to the right. Cards,
+    /// colons, and the AM/PM indicator share the same rules in both modes.
+    let seconds: String?
 
     /// Localized AM/PM symbol positioned beside the cards (right of the
     /// fourth card, near its top edge), or `nil` in 24-hour mode. It is an
@@ -182,8 +190,11 @@ struct FlipClockView: View {
     @State private var lastUpdate: Date?
 
     /// Per-slot pending flip; a slot with `nil` renders its static face,
-    /// which is also the resting end state between minute transitions.
-    @State private var transitions: [FlipTransition?] = .init(repeating: nil, count: FlipAnimationLogic.cardCount)
+    /// which is also the resting end state between transitions. Kept empty
+    /// until the first presentation commit; access goes through the safe
+    /// `transition(at:)` helper, so the array size never has to be assumed
+    /// anywhere (it must hold four entries without seconds and six with).
+    @State private var transitions: [FlipTransition?] = []
 
     /// Monotonic token source for `FlipTransition.token` ("latest wins").
     @State private var tokenCounter: UInt64 = 0
@@ -197,10 +208,18 @@ struct FlipClockView: View {
         )
     }
 
-    /// The current four digits in render order, derived from the clock
-    /// props. Purely a view of the model — never a source of truth.
+    /// The current digits in render order, derived from the clock props.
+    /// Purely a view of the model — never a source of truth.
     private var currentDigits: [String] {
-        FlipAnimationLogic.digits(hours: hours, minutes: minutes)
+        FlipAnimationLogic.digits(hours: hours, minutes: minutes, seconds: seconds)
+    }
+
+    /// Safe per-slot access: slots beyond the current array are treated as
+    /// "no pending flip" (static face). This covers the very first render
+    /// (before `onAppear` commits the presentation) and any count edge
+    /// while seconds are toggled at runtime.
+    private func transition(at slot: Int) -> FlipTransition? {
+        slot < transitions.count ? transitions[slot] : nil
     }
 
     /// Applies `targets` to the presentation. Unchanged for equal times.
@@ -233,13 +252,15 @@ struct FlipClockView: View {
 
         if reduceMotion || !FlipAnimationLogic.shouldAnimate(secondsBetweenUpdates: elapsed) {
             presentedDigits = targets
-            transitions = .init(repeating: nil, count: FlipAnimationLogic.cardCount)
+            transitions = .init(repeating: nil, count: targets.count)
             return
         }
 
         // The burst is built atomically from the frozen (presented, target)
-        // pair so every transition of one minute change shares its from/to
-        // values — no stale-`from` ghosts between partial updates.
+        // pair so every transition of one time change shares its from/to
+        // values — no stale-`from` ghosts between partial updates. A slot
+        // count change (seconds toggled at runtime) produces an empty burst
+        // here, so the layout change snaps instead of animating.
         let (burst, nextToken) = FlipAnimationLogic.transitionsFor(
             previous: presentedDigits,
             current: targets,
@@ -254,10 +275,13 @@ struct FlipClockView: View {
     /// flip is running snaps the presentation to the current time rather
     /// than animating across a changing frame. Colors and fonts are
     /// deliberately excluded — those render live mid-flip without moving
-    /// the cards.
+    /// the cards. The seconds toggle is included: switching between the
+    /// four- and six-card layouts is a pure snap, and after the toggle the
+    /// next genuine second transition animates normally.
     private struct FlipLayoutKey: Equatable {
         var timeFontSize: Double
         var cardSpacing: Double
+        var includesSeconds: Bool
     }
 
     var body: some View {
@@ -268,7 +292,12 @@ struct FlipClockView: View {
         let targets = currentDigits
         // Before the first appearance commit the static face already shows
         // the current time; the presentation state only takes over then.
-        let presented = presentedDigits.isEmpty ? targets : presentedDigits
+        // The snapshot rule also covers a slot-count change (the seconds
+        // toggle): the body is re-evaluated before any `onChange` action
+        // can snap the presentation, so a stale four-slot array must never
+        // be rendered into the six-slot layout here (see
+        // `FlipAnimationLogic.presentationSnapshot`).
+        let presented = FlipAnimationLogic.presentationSnapshot(presented: presentedDigits, targets: targets)
 
         HStack(alignment: .top, spacing: 0) {
             // Invisible mirror of the indicator: identical size on the
@@ -282,15 +311,21 @@ struct FlipClockView: View {
             }
 
             HStack(spacing: cardSpacing) {
-                AnimatedFlipDigit(digit: presented[0], slot: 0, transition: transitions[0], width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
-                AnimatedFlipDigit(digit: presented[1], slot: 1, transition: transitions[1], width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
+                digitPair(base: 0, presented: presented, width: width, height: height)
                 FlipColon(
                     width: FlipClockLayout.colonWidth(for: timeFontSize),
                     dotSize: FlipClockLayout.colonDotSize(for: timeFontSize),
                     color: digitColor
                 )
-                AnimatedFlipDigit(digit: presented[2], slot: 2, transition: transitions[2], width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
-                AnimatedFlipDigit(digit: presented[3], slot: 3, transition: transitions[3], width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
+                digitPair(base: 2, presented: presented, width: width, height: height)
+                if seconds != nil {
+                    FlipColon(
+                        width: FlipClockLayout.colonWidth(for: timeFontSize),
+                        dotSize: FlipClockLayout.colonDotSize(for: timeFontSize),
+                        color: digitColor
+                    )
+                    digitPair(base: 4, presented: presented, width: width, height: height)
+                }
             }
 
             if let meridiem {
@@ -302,7 +337,7 @@ struct FlipClockView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(meridiem.map { "\(hours):\(minutes) \($0)" } ?? "\(hours):\(minutes)")
+        .accessibilityLabel(accessibilityTime)
         .onAppear { applyTargets(targets) }
         .onChange(of: currentDigits) { _, newValue in applyTargets(newValue) }
         .onChange(of: reduceMotion) { _, isOn in
@@ -311,13 +346,31 @@ struct FlipClockView: View {
             // transition animates again.
             if isOn { applyTargets(currentDigits) }
         }
-        .onChange(of: FlipLayoutKey(timeFontSize: timeFontSize, cardSpacing: cardSpacing)) { _, _ in
-            // Card geometry changed (font-size or spacing slider): land the
-            // presentation on the current face with the new metrics.
+        .onChange(of: FlipLayoutKey(timeFontSize: timeFontSize, cardSpacing: cardSpacing, includesSeconds: seconds != nil)) { _, _ in
+            // Card geometry changed (font-size or spacing slider, or the
+            // seconds toggle): land the presentation on the current face
+            // with the new metrics.
             presentedDigits = currentDigits
-            transitions = .init(repeating: nil, count: FlipAnimationLogic.cardCount)
+            transitions = .init(repeating: nil, count: currentDigits.count)
             lastUpdate = .now
         }
+    }
+
+    /// One pair of digit cards at a fixed slot base. The flip presentation
+    /// (`AnimatedFlipDigit` + transition token choreography) is shared by
+    /// the hour, minute, and second groups — there is no per-group variant.
+    @ViewBuilder
+    private func digitPair(base: Int, presented: [String], width: CGFloat, height: CGFloat) -> some View {
+        AnimatedFlipDigit(digit: presented[base], slot: base, transition: transition(at: base), width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
+        AnimatedFlipDigit(digit: presented[base + 1], slot: base + 1, transition: transition(at: base + 1), width: width, height: height, font: digitFont, digitColor: digitColor, palette: palette)
+    }
+
+    /// The full current time as one coherent accessibility string, including
+    /// the seconds when they are displayed, so VoiceOver never announces
+    /// digit groups separately.
+    private var accessibilityTime: String {
+        let time = [hours, minutes, seconds].compactMap { $0 }.joined(separator: ":")
+        return meridiem.map { "\(time) \($0)" } ?? time
     }
 }
 
@@ -375,7 +428,7 @@ struct AnimatedFlipDigit: View {
     /// by the static render path; a flipping card draws from its transition.
     let digit: String
 
-    /// The four-digit slot index (0..3), passed through for diagnostics.
+    /// The slot index (0..5, left to right), passed through for diagnostics.
     let slot: Int
 
     /// The per-slot flip instruction, or `nil` for the resting face.

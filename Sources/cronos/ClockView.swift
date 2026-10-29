@@ -1,8 +1,9 @@
 import SwiftUI
 import Combine
 
-/// Publishes the current date once per minute and immediately after system
-/// clock changes (time zone updates, wake from sleep, manual clock edits).
+/// Publishes the current date on minute boundaries, or on second boundaries
+/// when seconds are displayed, and immediately after system clock changes
+/// (time zone updates, wake from sleep, manual clock edits).
 /// Formatting is owned by `AppearanceSettings`.
 @MainActor
 final class MinuteClock: NSObject, ObservableObject {
@@ -10,6 +11,24 @@ final class MinuteClock: NSObject, ObservableObject {
     @Published private(set) var now: Date = .now
 
     private var timer: Timer?
+
+    /// Seconds-precision mode of the single authoritative tick scheduler.
+    /// `false` (desktop default): ticks on minute boundaries and the timer
+    /// stays idle in between. `true`: ticks shortly after every actual
+    /// second boundary, always recomputed from the fresh system time, so
+    /// repeated fixed delays never accumulate drift.
+    ///
+    /// Toggling this property re-publishes the current time immediately and
+    /// reschedules the timer, so the precision changes promptly in both
+    /// directions (already elapsed time within the new period is picked up
+    /// on the next boundary).
+    var secondPrecision = false {
+        didSet {
+            guard oldValue != secondPrecision else { return }
+            tick()
+            scheduleNextTick()
+        }
+    }
 
     func start() {
         tick()
@@ -27,16 +46,21 @@ final class MinuteClock: NSObject, ObservableObject {
 
     // MARK: - Timer
 
+    /// The interval until the next tick, scheduled relative to a real
+    /// period boundary (minute or second) so the display flips exactly when
+    /// the time changes. Pure and static for unit testing; `secondPrecision`
+    /// selects the one-second period.
+    static func nextTickInterval(after date: Date, secondPrecision: Bool) -> TimeInterval {
+        let period: TimeInterval = secondPrecision ? 1 : 60
+        let secondsIntoPeriod = date.timeIntervalSince1970.truncatingRemainder(dividingBy: period)
+        return max(period - secondsIntoPeriod + 0.05, 0.1)
+    }
+
     private func scheduleNextTick() {
         timer?.invalidate()
 
-        // Fire shortly after the next full minute boundary so the displayed
-        // time flips exactly when the minute changes.
-        let secondsIntoMinute = now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60)
-        let interval = max(60 - secondsIntoMinute + 0.05, 0.1)
-
         timer = Timer.scheduledTimer(
-            timeInterval: interval,
+            timeInterval: Self.nextTickInterval(after: now, secondPrecision: secondPrecision),
             target: self,
             selector: #selector(timerFired),
             userInfo: nil,
@@ -130,6 +154,7 @@ struct ClockView: View {
         FlipClockView(
             hours: components.hours,
             minutes: components.minutes,
+            seconds: settings.showSeconds ? settings.flipSecondsComponent(for: clock.now) : nil,
             meridiem: settings.meridiemText(for: clock.now),
             theme: settings.flipCardTheme,
             customCardColor: settings.flipCustomCardColor,

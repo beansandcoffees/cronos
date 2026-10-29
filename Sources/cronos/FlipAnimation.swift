@@ -65,35 +65,62 @@ struct FlipTransition: Equatable, Sendable {
 /// Pure logic for the flip presentation: digit change detection, stagger
 /// computation, and time-jump handling. Deliberately free of any view or
 /// AppKit dependency so it is fully unit-testable (see `FlipAnimationTests`).
+///
+/// Slot counts are dynamic: the face renders either four digits (hours +
+/// minutes) or six digits (with seconds). Everything else — the immutable
+/// (from, to) per burst, the left-to-right stagger, and the token-based
+/// "latest wins" replacement — is shared by both layouts; no separate
+/// four-digit and six-digit logic exists.
 enum FlipAnimationLogic {
 
-    /// The flip face always renders this many digit cards, including
-    /// leading zeros in 12- and 24-hour modes.
-    static let cardCount = 4
+    /// Valid slot counts: hours/minutes only, or including seconds.
+    static let validCounts: Set<Int> = [4, 6]
+
+    /// The presentation snapshot the face may render for `targets`: the
+    /// committed presentation when its slot count matches the current
+    /// layout, otherwise `targets` itself.
+    ///
+    /// This is the runtime-seconds-toggle guard. When seconds are enabled
+    /// on a mounted face, `FlipClockView.body` is re-evaluated *before*
+    /// any `onChange` action can snap `presentedDigits` to the six-slot
+    /// layout — rendering the stale four-slot array with `digitPair(base: 4)`
+    /// would index out of range (crash report: `Swift runtime failure:
+    /// Index out of range` inside `FlipClockView.digitPair`). Falling back
+    /// to `targets` makes the count change a pure snap at first render;
+    /// the following `onChange` actions then re-commit the same digits.
+    static func presentationSnapshot(presented: [String], targets: [String]) -> [String] {
+        presented.isEmpty || presented.count != targets.count ? targets : presented
+    }
 
     /// Updates at most this many seconds apart still animate. Anything
     /// larger — the first appearance, wake from sleep, a significant manual
     /// time change — snaps straight to the current time. Time accuracy has
     /// priority over animation, so missed minutes are never replayed.
+    /// Normal one-second updates (seconds display) are far below the
+    /// threshold and animate normally.
     static let snapThreshold: TimeInterval = 120
 
-    /// The four card digits of a flip face, in render order: hour tens,
-    /// hour ones, minute tens, minute ones. The split is positional (first
-    /// and last character of the two-digit components), matching how
-    /// `FlipClockView` maps its components onto the cards and keeping
-    /// leading zeros intact.
-    static func digits(hours: String, minutes: String) -> [String] {
-        [String(hours.prefix(1)), String(hours.suffix(1)),
-         String(minutes.prefix(1)), String(minutes.suffix(1))]
+    /// The card digits of a flip face, in render order: hour tens, hour
+    /// ones, minute tens, minute ones, and — when seconds are displayed —
+    /// second tens and second ones. The split is positional (first and last
+    /// character of the two-digit components), matching how `FlipClockView`
+    /// maps its components onto the cards and keeping leading zeros intact.
+    static func digits(hours: String, minutes: String, seconds: String? = nil) -> [String] {
+        var out = [String(hours.prefix(1)), String(hours.suffix(1)),
+                   String(minutes.prefix(1)), String(minutes.suffix(1))]
+        if let seconds {
+            out += [String(seconds.prefix(1)), String(seconds.suffix(1))]
+        }
+        return out
     }
 
     /// Indices of the digit positions whose value differs between the
     /// previous and the current time, sorted left to right (render order).
-    /// Defensive on count mismatches: a time can only animate what both
-    /// representations have in common.
+    /// Defensive: only equal, valid slot counts animate anything at all.
     static func changedIndices(previous: [String], current: [String]) -> [Int] {
-        guard previous.count == cardCount, current.count == cardCount else { return [] }
-        return (0..<cardCount).filter { previous[$0] != current[$0] }
+        guard previous.count == current.count,
+              validCounts.contains(previous.count) else { return [] }
+        return previous.indices.filter { previous[$0] != current[$0] }
     }
 
     /// Start delay of the digit at `ordinal` (0-based) inside the set of
@@ -116,18 +143,21 @@ enum FlipAnimationLogic {
     /// update, atomically and purely: the `from` values are frozen from
     /// `previous`, the `to` values from `current`, and the stagger delays
     /// follow the left-to-right ordinal among the changed digits. Every
-    /// transition of one minute change is therefore derived from exactly
+    /// transition of one time change is therefore derived from exactly
     /// one (previous, current) pair — value consistency for the entire
     /// card burst cannot leak between two partial updates (unit-tested,
     /// including the user-reported `7→8`, `8→9`, and wrap `9→0` cases).
+    /// The output is sized to the current slot count; a count mismatch
+    /// (e.g. toggling seconds at runtime) yields an all-`nil` burst, so the
+    /// presentation snaps instead of animating across the layout change.
     static func transitionsFor(
         previous: [String],
         current: [String],
         tokenSeed: UInt64
     ) -> (transitions: [FlipTransition?], nextTokenSeed: UInt64) {
-        var out: [FlipTransition?] = .init(repeating: nil, count: cardCount)
-        guard previous.count == cardCount,
-              current.count == cardCount,
+        var out: [FlipTransition?] = .init(repeating: nil, count: current.count)
+        guard previous.count == current.count,
+              validCounts.contains(current.count),
               previous != current else { return (out, tokenSeed) }
 
         var token = tokenSeed

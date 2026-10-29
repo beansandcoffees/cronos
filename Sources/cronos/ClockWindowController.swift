@@ -63,6 +63,13 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
 
         applyMode()
 
+        // Mirror the seconds display into the clock's scheduling precision:
+        // one authoritative time source whose tick period (minute vs. second
+        // boundaries) follows the setting. Runtime toggles are mirrored in
+        // `scheduleResize`, which already lands on the main queue after the
+        // settings value is assigned.
+        clock.secondPrecision = settings.showSeconds
+
         // Mirror appearance changes into the window frame while keeping the
         // time-display anchor fixed.
         settingsObserver = settings.objectWillChange.sink { [weak self] _ in
@@ -175,8 +182,10 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
     /// let the cache return a stale window size after that setting changes.
     /// Colors (time, date, card, border) and the card theme deliberately
     /// have no size effect and are excluded, so color-only changes hit the
-    /// cache and skip the measurements entirely. The locale is included
-    /// because it changes the localized date text and AM/PM symbol widths.
+    /// cache and skip the measurements entirely. The seconds toggle is
+    /// included — it widens the digital time text and adds two flip cards —
+    /// as is the locale, because it changes the localized date text and
+    /// AM/PM symbol widths.
     private struct ContentSizeKey: Equatable {
         var style: ClockStyle
         var timeFontSize: Double
@@ -192,6 +201,7 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
         var showDate: Bool
         var dateFormat: DateFormatStyle
         var is24Hour: Bool
+        var showSeconds: Bool
         var localeIdentifier: String
     }
 
@@ -211,6 +221,7 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
             showDate: settings.showDate,
             dateFormat: settings.dateFormat,
             is24Hour: settings.is24Hour,
+            showSeconds: settings.showSeconds,
             localeIdentifier: AppearanceSettings.effectiveLocale().identifier
         )
     }
@@ -286,6 +297,11 @@ final class ClockWindowController: NSObject, NSWindowDelegate {
 
         DispatchQueue.main.async { [weak self] in
             guard let self, generation == self.resizeGeneration else { return }
+            // The hop lands after the settings assignment, so this mirror
+            // sees the new value; changing it re-publishes the current time
+            // immediately and reschedules the single tick timer (idle no-op
+            // when the value did not change).
+            self.clock.secondPrecision = self.settings.showSeconds
             self.resizeToFitContent()
         }
     }
