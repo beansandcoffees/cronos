@@ -10,7 +10,11 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "cronos",
-            path: "Sources/cronos"
+            path: "Sources/cronos",
+            resources: [
+                .copy("Resources/branding/cronos-wordmark.pdf"),
+                .copy("Resources/branding/cronos-menubar.pdf")
+            ]
         ),
         .testTarget(
             name: "cronosTests",

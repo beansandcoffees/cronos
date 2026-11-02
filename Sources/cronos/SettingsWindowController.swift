@@ -35,11 +35,18 @@ final class SettingsWindowController {
             backing: .buffered,
             defer: false
         )
-        window.title = "crønøs Settings"
+        window.title = "Settings"
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 420, height: 440)
         window.setFrameAutosaveName("SettingsWindow")
+        // Branding v0.1: pure white window background behind the branded
+        // settings content (the SwiftUI stack paints white anyway; this also
+        // covers the area behind the title bar inset).
+        window.backgroundColor = .white
+        // The branding header (wordmark + SETTINGS) adds ~110 pt above the
+        // form; raise the default height so the form keeps its useful height.
         window.contentView = NSHostingView(rootView: SettingsView(settings: settings))
+        window.setContentSize(NSSize(width: 480, height: 700))
         window.center()
         self.window = window
     }

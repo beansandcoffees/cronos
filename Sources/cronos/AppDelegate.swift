@@ -74,7 +74,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(quit)
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.title = "crønøs"
+        // Branding v0.1: the bundled vector symbol replaces the text title.
+        // It is a template image (see Branding.menuBarImage), so macOS adapts
+        // it to light and dark menu bars; dark mode keeps the clock readable
+        // but must not tint the icon gold.
+        if let menuBarImage = Branding.menuBarImage {
+            item.button?.image = menuBarImage
+        } else {
+            item.button?.title = "crønøs"
+        }
         item.menu = menu
         return item
     }
