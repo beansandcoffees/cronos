@@ -18,10 +18,24 @@ APP_NAME="cronos.app"
 APP_DIR=".build/app/${APP_NAME}"
 UNIVERSAL_ARCHS=(x86_64 arm64)
 
+# Source artwork for the bundle icon. The PNG is the master as-is: it is only
+# resampled down to each standard iconset representation (never enlarged or
+# recolored). All representations fit within 1024x1024, so every downscaled
+# variant retains full source quality.
+ICON_PNG="assets/branding/cronos-app-icon.png"
+ICNS_NAME="cronos.icns"
+
+if [[ ! -f "$ICON_PNG" ]]; then
+  echo "error: app icon source missing at ${ICON_PNG}" >&2
+  exit 1
+fi
+
 # Stage the thin binaries in a temporary directory so lipo never mixes
-# architecture outputs.
+# architecture outputs. A second temp directory holds the .iconset tree used
+# for icon generation.
 THIN_BIN_DIR="$(mktemp -d)"
-trap 'rm -rf "$THIN_BIN_DIR"' EXIT
+ICONSET_DIR="$(mktemp -d)"
+trap 'rm -rf "$THIN_BIN_DIR" "$ICONSET_DIR"' EXIT
 
 THIN_BIN_PATHS=()
 for ARCH in "${UNIVERSAL_ARCHS[@]}"; do
@@ -72,6 +86,48 @@ for ASSET in cronos-wordmark.pdf cronos-menubar.pdf; do
     exit 1
   fi
 done
+
+# Generate the bundle icon: build a standard macOS .iconset tree from the
+# supplied 1024x1024 PNG using sips, then compile it with the native iconutil
+# (both system tools, no third-party dependencies). Every representation is
+# downscaled from the master; none is enlarged. This runs before code signing
+# so the icon is part of the signed bundle.
+mkdir -p "$ICONSET_DIR/cronos.iconset"
+# Each entry is "<pixel-edge-length>:<iconset filename>". The @2x variants use
+# double pixels for the same on-screen point size (e.g. icon_16x16@2x = 32px).
+for VARIANT in \
+  "16:icon_16x16.png" \
+  "32:icon_16x16@2x.png" \
+  "32:icon_32x32.png" \
+  "64:icon_32x32@2x.png" \
+  "128:icon_128x128.png" \
+  "256:icon_128x128@2x.png" \
+  "256:icon_256x256.png" \
+  "512:icon_256x256@2x.png" \
+  "512:icon_512x512.png" \
+  "1024:icon_512x512@2x.png"
+do
+  PIXELS="${VARIANT%%:*}"
+  FILENAME="${VARIANT#*:}"
+  sips -z "$PIXELS" "$PIXELS" "$ICON_PNG" \
+    --out "$ICONSET_DIR/cronos.iconset/$FILENAME" >/dev/null
+done
+
+iconutil -c icns "$ICONSET_DIR/cronos.iconset" \
+  -o "$APP_DIR/Contents/Resources/$ICNS_NAME"
+
+# Guard: the generated bundle icon must be a real icns file. Verify the magic
+# bytes ('icns') and confirm it round-trips through iconutil without error.
+ICNS_PATH="$APP_DIR/Contents/Resources/$ICNS_NAME"
+if [[ ! -s "$ICNS_PATH" ]] || [[ "$(LC_ALL=C head -c 4 "$ICNS_PATH")" != "icns" ]]; then
+  echo "error: generated ${ICNS_NAME} is invalid (missing or wrong magic bytes)" >&2
+  exit 1
+fi
+if ! iconutil -c iconset "$ICNS_PATH" -o "$ICONSET_DIR/roundtrip.iconset" >/dev/null 2>&1; then
+  echo "error: generated ${ICNS_NAME} cannot be decoded by iconutil" >&2
+  exit 1
+fi
+echo "Generated Contents/Resources/${ICNS_NAME} from ${ICON_PNG}"
 
 # Ad-hoc signature applied after combining the architectures so the bundle
 # launches locally without Gatekeeper issues (no paid Developer account needed).

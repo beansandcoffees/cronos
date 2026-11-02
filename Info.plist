@@ -4,6 +4,10 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
+	<!-- App icon generated from assets/branding/cronos-app-icon.png into
+	Contents/Resources/cronos.icns by scripts/make_app.sh. -->
+	<key>CFBundleIconFile</key>
+	<string>cronos.icns</string>
 	<!-- Lets the executable-free bundle resolve locale formatting against the
 	user's macOS language instead of the declared English-only development
 	region. Verified against Settings date rendering. -->
