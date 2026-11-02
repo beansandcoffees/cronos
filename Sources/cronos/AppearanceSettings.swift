@@ -77,7 +77,7 @@ final class AppearanceSettings: ObservableObject {
     static let defaultSpacing: Double = 2
 
     /// Sensible bounds mirroring the Settings sliders.
-    static let timeFontSizeRange: ClosedRange<Double> = 30...120
+    static let timeFontSizeRange: ClosedRange<Double> = 20...120
     static let dateFontSizeRange: ClosedRange<Double> = 10...40
     static let letterSpacingRange: ClosedRange<Double> = -2...12
     static let dateLetterSpacingRange: ClosedRange<Double> = -2...12
