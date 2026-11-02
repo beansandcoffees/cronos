@@ -66,11 +66,14 @@ echo "Universal executable contains: ${DETECTED_ARCHS}"
 cp Info.plist "$APP_DIR/Contents/Info.plist"
 printf 'APPL????' > "$APP_DIR/Contents/PkgInfo"
 
-# Bundle the SwiftPM resource bundle (branding PDFs) alongside the
-# executable: Bundle.module resolves it via Contents/Resources in the
-# packaged app, mirroring how it sits next to the binary for plain
-# `swift build`/`swift run`. The resources are architecture-independent, so
-# the bundle from the last thin build is sufficient for the Universal app.
+# Bundle the SwiftPM resource bundle (branding PDFs) at the standard
+# Contents/Resources location. Note: SwiftPM's generated Bundle.module
+# accessor does NOT look there (it probes the .app root plus the original
+# build directory), so Branding.swift performs its own scoped lookup that
+# resolves the bundle from Bundle.main.resourceURL (= this location) for an
+# installed or copied app, falling back to the executable's directory for
+# plain `swift build`/`swift run`. The resources are architecture-independent,
+# so the bundle from the last thin build is sufficient for the Universal app.
 RESOURCE_BUNDLE_PATH="${BIN_PATH}/cronos_cronos.bundle"
 if [[ ! -d "$RESOURCE_BUNDLE_PATH" ]]; then
   echo "error: resource bundle missing at ${RESOURCE_BUNDLE_PATH}" >&2
