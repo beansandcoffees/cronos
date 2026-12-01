@@ -84,7 +84,8 @@ cp -R "$RESOURCE_BUNDLE_PATH" "$APP_DIR/Contents/Resources/cronos_cronos.bundle"
 
 # Guard: the branding assets must actually be in the packaged bundle.
 for ASSET in cronos-wordmark.pdf cronos-menubar.pdf; do
-  if [[ ! -f "$APP_DIR/Contents/Resources/cronos_cronos.bundle/$ASSET" ]]; then
+  if [[ ! -f "$APP_DIR/Contents/Resources/cronos_cronos.bundle/$ASSET" ]] &&
+     [[ ! -f "$APP_DIR/Contents/Resources/cronos_cronos.bundle/Contents/Resources/$ASSET" ]]; then
     echo "error: branding asset '$ASSET' missing from packaged resource bundle" >&2
     exit 1
   fi
