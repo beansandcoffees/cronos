@@ -21,6 +21,7 @@ binary for Intel and Apple Silicon Macs. Free download.
   Didot, Georgia, American Typewriter, DIN Alternate) — no downloads,
   only faces actually installed on your Mac are offered
 - Adjustable letter spacing for time and date
+- Time text can be set as small as 10 pt in both Digital and Flip
 - One-click "Copy Font to Date" / "Copy Font to Time" actions
 
 ### Personalization
@@ -46,6 +47,9 @@ binary for Intel and Apple Silicon Macs. Free download.
   - **Center Clock on Display** — center the time display on its current screen
   - **Settings…** (`⌘,`) — open the settings window
   - **Quit crønøs** (`⌘Q`)
+- A redesigned Settings window, set in **IBM Plex Mono**, with Light and
+  Dark appearance and compact sliders showing live values, adjustable in
+  fine steps via keyboard
 - The clock can always be unlocked from the menu bar, even while locked
   mode passes mouse events through the window itself
 - All settings apply immediately and persist locally (`UserDefaults`)
@@ -107,8 +111,8 @@ For development:
 swift run
 ```
 
-Run the test suite (five suites covering typography, flip animation
-timing, and display formatting):
+Run the test suite (covering typography, flip animation timing, and
+display formatting):
 
 ```sh
 swift test
@@ -127,9 +131,10 @@ codesign --verify --strict .build/app/cronos.app
 
 ## Architecture & Testing Notes
 
-The Universal binary (x86_64 + arm64) has been verified at the binary level
-(`lipo`, signature check) and the final DMG was installed and manually
-tested on both Intel and Apple Silicon hardware. The minimum deployment
+The Universal binary (x86_64 + arm64) of the v0.2.0 release has been
+verified at the binary level (`lipo`, signature check); it has not been
+manually exercised on both architectures. Hands-on testing on Intel and
+Apple Silicon hardware was documented for v0.1.0. The minimum deployment
 target is macOS 14.0; this does not imply that every macOS release from
 14.0 onward has been individually exercised.
 
