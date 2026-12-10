@@ -379,6 +379,11 @@ struct SettingsView: View {
     ) -> some View {
         HStack {
             brandLabel(title)
+                // Never wrap a row label: the row layout has room for the
+                // longest label ("Distance from Time") at the narrowest
+                // supported window, and wrapping would break the shared
+                // slider grid below.
+                .fixedSize()
             Spacer()
             control()
         }
@@ -569,9 +574,19 @@ struct SettingsView: View {
         )
     }
 
-    /// A slider with a right-aligned value label. `format` controls the
-    /// label's number formatting (letter spacing shows a sign and one
-    /// decimal, sizes are shown without decimals).
+    /// A compact, tick-free slider with a fixed track width and a
+    /// right-aligned value label in the existing fixed-width column.
+    /// `format` controls the label's number formatting (letter spacing
+    /// shows a sign and one decimal, sizes are shown without decimals).
+    ///
+    /// The fixed track width keeps all six sliders on one shared track
+    /// column whose start sits around the window's middle; at wider
+    /// window sizes only the flexible gap between label and track grows,
+    /// never the track itself. The width is chosen for the narrowest
+    /// supported window (460 pt): the longest slider label
+    /// ("Distance from Time", 155 pt in the bundled IBM Plex Mono) plus
+    /// track, value column, and paddings fit there without clipping or
+    /// wrapping.
     private func sizeSlider(
         value: Binding<Double>,
         in range: ClosedRange<Double>,
@@ -580,12 +595,149 @@ struct SettingsView: View {
         accessibilityLabel: String
     ) -> some View {
         HStack {
-            Slider(value: value, in: range, step: step)
-                .accessibilityLabel(accessibilityLabel)
+            SteppedSettingsSlider(
+                value: value,
+                in: range,
+                step: step,
+                format: format,
+                accessibilityLabel: accessibilityLabel,
+                fillColor: Branding.nsAccent(colorScheme)
+            )
+            .frame(width: 140)
             Text(String(format: format, value.wrappedValue))
                 .font(Branding.SettingsFont.regular.font(13))
                 .frame(width: 64, alignment: .trailing)
         }
+    }
+}
+
+/// Native, tick-free slider with exact keyboard steps.
+///
+/// Replaces the SwiftUI `Slider`: since macOS 26, a stepped SwiftUI
+/// slider draws tick marks automatically and offers no API to hide them,
+/// while a tick-less quantized binding loses keyboard precision — the
+/// native control moves about 5 % of its range per arrow keypress
+/// (verified: 5.5 pt on the 10–120 size range, 0.7 pt on the −2…12
+/// letter-spacing range), which rounding would either swallow or
+/// inflate.
+///
+/// A plain `NSSlider` with `numberOfTickMarks = 0` and
+/// `altIncrementValue = step` was verified to move exactly one
+/// configured step per Left/Right/Up/Down press (including the 0.5 pt
+/// letter-spacing steps), with and without the Option key. Drag and
+/// click quantization happens in the action handler: the raw value is
+/// rounded onto the value grid (and the knob snapped there) before it is
+/// written through to the binding, so interactions commit exactly the
+/// values the stepped slider used to produce.
+private struct SteppedSettingsSlider: NSViewRepresentable {
+
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let format: String
+    let accessibilityLabel: String
+    /// Brand fill of the filled track portion (Carbon Grey light / Pale
+    /// Mineral dark — the same tokens as the Settings toggles), replacing
+    /// the system-blue accent fill. Thumb and unfilled track stay native.
+    let fillColor: NSColor
+
+    init(
+        value: Binding<Double>,
+        in range: ClosedRange<Double>,
+        step: Double,
+        format: String,
+        accessibilityLabel: String,
+        fillColor: NSColor
+    ) {
+        self._value = value
+        self.range = range
+        self.step = step
+        self.format = format
+        self.accessibilityLabel = accessibilityLabel
+        self.fillColor = fillColor
+    }
+
+    func makeNSView(context: Context) -> SteppedSliderControl {
+        let slider = SteppedSliderControl(
+            value: value,
+            minValue: range.lowerBound,
+            maxValue: range.upperBound,
+            step: step
+        )
+        slider.range = range
+        slider.format = format
+        slider.onValueChange = { value = $0 }
+        slider.setAccessibilityLabel(accessibilityLabel)
+        slider.trackFillColor = fillColor
+        return slider
+    }
+
+    func updateNSView(_ slider: SteppedSliderControl, context: Context) {
+        slider.isEnabled = context.environment.isEnabled
+        // Re-applied on every SwiftUI update, so an appearance change while
+        // the Settings window is open swaps the fill color immediately.
+        slider.trackFillColor = fillColor
+        // Sync external changes (defaults, restored settings) without
+        // re-quantizing: a stored legacy value like 27.5 passes through
+        // the model unmodified and only snaps onto the grid on the next
+        // interaction.
+        if abs(slider.doubleValue - value) > 0.0001 {
+            slider.doubleValue = value
+        }
+    }
+}
+
+/// The slider control itself: a plain AppKit slider with no tick marks,
+/// exact per-press keyboard steps, quantized interaction values, and a
+/// spoken accessibility value matching the visible formatted label.
+/// VoiceOver's adjust actions (`accessibilityPerformIncrement` /
+/// `Decrement`) honor `altIncrementValue`, so assistive tech steps
+/// exactly one configured value per action (verified empirically).
+final class SteppedSliderControl: NSSlider {
+
+    var step: Double = 1
+    var range: ClosedRange<Double> = 0...1
+    var format = "%.0f pt"
+    var onValueChange: ((Double) -> Void)?
+
+    init(value: Double, minValue: Double, maxValue: Double, step: Double) {
+        super.init(frame: .zero)
+        self.doubleValue = value
+        self.minValue = minValue
+        self.maxValue = maxValue
+        self.step = step
+        altIncrementValue = step
+        isContinuous = true
+        numberOfTickMarks = 0
+        target = self
+        action = #selector(sliderChanged)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    /// User interaction (drag, track click, arrow keys): snap the raw
+    /// value onto the value grid, move the knob there, and write through
+    /// to the binding. Programmatic `doubleValue` assignments never fire
+    /// the action, so external syncs cannot loop.
+    @objc private func sliderChanged() {
+        commit(Self.quantized(doubleValue, step: step, in: range))
+    }
+
+    private func commit(_ newValue: Double) {
+        doubleValue = newValue
+        onValueChange?(newValue)
+    }
+
+    /// Rounds `raw` onto the value grid and clamps into the range.
+    private static func quantized(_ raw: Double, step: Double, in range: ClosedRange<Double>) -> Double {
+        min(max((raw / step).rounded() * step, range.lowerBound), range.upperBound)
+    }
+
+    /// The spoken value matches the visible formatted label.
+    override func accessibilityValue() -> Any? {
+        String(format: format, doubleValue)
     }
 }
 

@@ -95,7 +95,11 @@ final class SettingsWindowController {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 420, height: 440)
+        // Content minimum: the Settings content requires 460 pt
+        // (`SettingsView.frame(minWidth:)`), so the window minimum must
+        // match it — at 420 pt the content was wider than the window and
+        // the right-hand value column clipped.
+        window.minSize = NSSize(width: 460, height: 440)
         // Whether an autosaved frame exists must be read before
         // `setFrameAutosaveName` (which restores it).
         hadRestoredFrame = UserDefaults.standard.string(forKey: "NSWindow Frame SettingsWindow") != nil

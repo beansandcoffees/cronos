@@ -112,6 +112,15 @@ enum Branding {
         colorScheme == .dark ? paleMineral : carbonGrey
     }
 
+    /// AppKit counterpart of `accent(_:)` for native controls (the slider
+    /// track fill): Carbon Grey #292D30 in light, Pale Mineral #F5F7F7 in
+    /// dark. Kept next to `accent(_:)` so the two can never drift apart.
+    static func nsAccent(_ colorScheme: ColorScheme) -> NSColor {
+        colorScheme == .dark
+            ? NSColor(srgbRed: 245.0 / 255.0, green: 247.0 / 255.0, blue: 247.0 / 255.0, alpha: 1)
+            : NSColor(srgbRed: 41.0 / 255.0, green: 45.0 / 255.0, blue: 48.0 / 255.0, alpha: 1)
+    }
+
     // MARK: Settings UI typeface (bundled IBM Plex Mono)
 
     /// The three bundled IBM Plex Mono faces, resolved by their verified
