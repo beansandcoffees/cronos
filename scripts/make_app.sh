@@ -83,7 +83,11 @@ mkdir -p "$APP_DIR/Contents/Resources"
 cp -R "$RESOURCE_BUNDLE_PATH" "$APP_DIR/Contents/Resources/cronos_cronos.bundle"
 
 # Guard: the branding assets must actually be in the packaged bundle.
-for ASSET in cronos-wordmark.pdf cronos-menubar.pdf; do
+# SwiftPM may copy resources flat or nested (both bundle layouts are
+# supported since 358ef25), so each asset is probed under both roots.
+for ASSET in cronos-wordmark.pdf cronos-menubar.pdf mumechanics-mark.png \
+             IBMPlexMono-Regular.ttf IBMPlexMono-Medium.ttf \
+             IBMPlexMono-SemiBold.ttf OFL.txt; do
   if [[ ! -f "$APP_DIR/Contents/Resources/cronos_cronos.bundle/$ASSET" ]] &&
      [[ ! -f "$APP_DIR/Contents/Resources/cronos_cronos.bundle/Contents/Resources/$ASSET" ]]; then
     echo "error: branding asset '$ASSET' missing from packaged resource bundle" >&2

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// The Settings window content, organized into four sections:
 ///
@@ -15,311 +16,67 @@ import SwiftUI
 /// Every control writes through to `AppearanceSettings`, so the clock
 /// reacts immediately and persistence happens automatically.
 ///
-/// Visual branding v0.1: a centered `cronos-wordmark.pdf` header with a
-/// "SETTINGS" subtitle sits above the form; section headings and row labels
-/// use the brand color; grouped rows get a very light gold tint on white.
-/// Controls, bindings, validation and persistence are untouched.
+/// Product Identity v1: one vertical scroll area holds the header row
+/// (ochre wordmark left, "SETTINGS" title right), the grouped sections,
+/// and the footer — the footer sits directly on the window background with
+/// no card or divider. The grouped sections are custom views instead of a
+/// grouped `Form`: the Form drew an opaque rounded container around every
+/// section (including the footer), and native segmented controls ignore
+/// inherited fonts. The palette is adaptive (Pale Mineral/Soft Mineral/
+/// Mineral Grey in light, Carbon Grey/#34393C in dark); all Settings text
+/// uses the bundled IBM Plex Mono, including control values, segmented
+/// labels, buttons, and picker menus. Controls, bindings, validation and
+/// persistence are untouched.
 struct SettingsView: View {
 
     @ObservedObject var settings: AppearanceSettings
 
+    /// Reports the natural (unclipped) height of the whole scrollable
+    /// content whenever the layout changes — for example when the
+    /// conditional Cards section appears in Flip mode. The window
+    /// controller derives the window height limit from it.
+    var onNaturalHeightChange: ((CGFloat) -> Void)? = nil
+
     @Environment(\.colorScheme) private var colorScheme
 
-    var body: some View {
-        VStack(spacing: 0) {
-            brandingHeader
+    /// Tracks which footer link is hovered so its text underlines.
+    private enum FooterLink {
+        case github
+        case muMechanics
+    }
 
-            Form {
-                Section {
-                    LabeledContent {
-                        Picker("", selection: $settings.clockStyle) {
-                            ForEach(ClockStyle.allCases) { style in
-                                Text(style.label).tag(style)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .fixedSize()
-                        .accessibilityLabel("Clock Style")
-                    } label: {
-                        brandLabel("Style")
-                    }
-                    .brandRow()
-                } header: {
-                    sectionHeader("Clock Style")
-                }
+    @State private var hoveredFooterLink: FooterLink?
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                brandingHeader
+
+                clockStyleSection
 
                 if settings.clockStyle == .flip {
-                    Section {
-                        LabeledContent {
-                            Picker("", selection: $settings.flipCardTheme) {
-                                ForEach(FlipCardTheme.allCases) { theme in
-                                    Text(theme.label).tag(theme)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
-                            .fixedSize()
-                            .accessibilityLabel("Card Appearance")
-                        } label: {
-                            brandLabel("Appearance")
-                        }
-                        .brandRow()
-
-                        if settings.flipCardTheme == .custom {
-                            LabeledContent {
-                                ColorPicker("", selection: $settings.flipCustomCardColor, supportsOpacity: false)
-                                    .labelsHidden()
-                                    .accessibilityLabel("Card Color")
-                            } label: {
-                                brandLabel("Color")
-                            }
-                            .brandRow()
-                        }
-
-                        LabeledContent {
-                            ColorPicker(
-                                "",
-                                selection: Binding(
-                                    get: { settings.effectiveCardBorderColor(colorScheme: colorScheme) },
-                                    set: { settings.flipCardBorderColor = $0 }
-                                ),
-                                supportsOpacity: false
-                            )
-                            .labelsHidden()
-                            .accessibilityLabel("Card Border Color")
-                        } label: {
-                            brandLabel("Border Color")
-                        }
-                        .brandRow()
-
-                        LabeledContent {
-                            sizeSlider(
-                                value: $settings.flipCardSpacing,
-                                in: AppearanceSettings.flipCardSpacingRange,
-                                format: "%.0f pt",
-                                accessibilityLabel: "Card Spacing"
-                            )
-                        } label: {
-                            brandLabel("Spacing")
-                        }
-                        .brandRow()
-                    } header: {
-                        sectionHeader("Cards")
-                    }
+                    cardsSection
                 }
 
-                Section {
-                    LabeledContent {
-                        familyPicker(
-                            selection: $settings.timeFontFamily,
-                            accessibilityLabel: "Time Font Family"
-                        )
-                    } label: {
-                        brandLabel("Family")
-                    }
-                    .brandRow()
+                timeSection
 
-                    LabeledContent {
-                        weightPicker(
-                            selection: $settings.timeFontWeight,
-                            family: settings.timeFontFamily,
-                            accessibilityLabel: "Time Font Weight"
-                        )
-                    } label: {
-                        brandLabel("Weight")
-                    }
-                    .brandRow()
+                dateSection
 
-                    LabeledContent {
-                        sizeSlider(
-                            value: $settings.timeFontSize,
-                            in: AppearanceSettings.timeFontSizeRange,
-                            accessibilityLabel: "Time Font Size"
-                        )
-                    } label: {
-                        brandLabel("Size")
-                    }
-                    .brandRow()
-
-                    if settings.clockStyle == .digital {
-                        LabeledContent {
-                            sizeSlider(
-                                value: $settings.letterSpacing,
-                                in: AppearanceSettings.letterSpacingRange,
-                                step: 0.5,
-                                format: "%+.1f pt",
-                                accessibilityLabel: "Time Letter Spacing"
-                            )
-                        } label: {
-                            brandLabel("Letter Spacing")
-                        }
-                        .brandRow()
-                    }
-
-                    LabeledContent {
-                        ColorPicker("", selection: $settings.timeColor, supportsOpacity: false)
-                            .labelsHidden()
-                            .accessibilityLabel("Time Color")
-                    } label: {
-                        brandLabel("Color")
-                    }
-                    .brandRow()
-
-                    LabeledContent {
-                        Picker("", selection: $settings.is24Hour) {
-                            Text("24-hour").tag(true)
-                            Text("12-hour AM/PM").tag(false)
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .fixedSize()
-                        .accessibilityLabel("Time Format")
-                    } label: {
-                        brandLabel("Format")
-                    }
-                    .brandRow()
-
-                    LabeledContent {
-                        Toggle("", isOn: $settings.showSeconds)
-                            .labelsHidden()
-                            .accessibilityLabel("Show Seconds")
-                    } label: {
-                        brandLabel("Show Seconds")
-                    }
-                    .brandRow()
-
-                    LabeledContent {
-                        Button("Copy Font to Date") {
-                            settings.applyTimeFontToDate()
-                        }
-                        .help("One-time action: copy the time font family and weight to the date.")
-                        .accessibilityLabel("Copy Time Font to Date")
-                    } label: {
-                        brandLabel("Copy Font to Date")
-                    }
-                    .brandRow()
-                } header: {
-                    sectionHeader("Time")
-                }
-
-                Section {
-                    Toggle(isOn: $settings.showDate) {
-                        brandLabel("Show Date")
-                    }
-                    .accessibilityLabel("Show Date")
-                    .brandRow()
-
-                    LabeledContent {
-                        familyPicker(
-                            selection: $settings.dateFontFamily,
-                            accessibilityLabel: "Date Font Family"
-                        )
-                            .disabled(!settings.showDate)
-                    } label: {
-                        brandLabel("Family")
-                    }
-                    .brandRow()
-
-                    LabeledContent {
-                        weightPicker(
-                            selection: $settings.dateFontWeight,
-                            family: settings.dateFontFamily,
-                            accessibilityLabel: "Date Font Weight"
-                        )
-                            .disabled(!settings.showDate)
-                    } label: {
-                        brandLabel("Weight")
-                    }
-                    .brandRow()
-
-                    LabeledContent {
-                        sizeSlider(
-                            value: $settings.dateFontSize,
-                            in: AppearanceSettings.dateFontSizeRange,
-                            accessibilityLabel: "Date Font Size"
-                        )
-                        .disabled(!settings.showDate)
-                    } label: {
-                        brandLabel("Size")
-                    }
-                    .brandRow()
-
-                    LabeledContent {
-                        sizeSlider(
-                            value: $settings.dateLetterSpacing,
-                            in: AppearanceSettings.dateLetterSpacingRange,
-                            step: 0.5,
-                            format: "%+.1f pt",
-                            accessibilityLabel: "Date Letter Spacing"
-                        )
-                        .disabled(!settings.showDate)
-                    } label: {
-                        brandLabel("Letter Spacing")
-                    }
-                    .brandRow()
-
-                    LabeledContent {
-                        ColorPicker("", selection: $settings.dateColor, supportsOpacity: false)
-                            .labelsHidden()
-                            .accessibilityLabel("Date Color")
-                            .disabled(!settings.showDate)
-                    } label: {
-                        brandLabel("Date Color")
-                    }
-                    .brandRow()
-
-                    LabeledContent {
-                        Picker("", selection: $settings.dateFormat) {
-                            ForEach(DateFormatStyle.allCases) { style in
-                                Text(style.label).tag(style)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .fixedSize()
-                        .accessibilityLabel("Date Format")
-                        .disabled(!settings.showDate)
-                    } label: {
-                        brandLabel("Date Format")
-                    }
-                    .brandRow()
-
-                    LabeledContent {
-                        sizeSlider(
-                            value: $settings.spacing,
-                            in: AppearanceSettings.spacingRange,
-                            format: "%.0f pt",
-                            accessibilityLabel: "Distance from Time"
-                        )
-                        .disabled(!settings.showDate)
-                    } label: {
-                        brandLabel("Distance from Time")
-                    }
-                    .brandRow()
-
-                    LabeledContent {
-                        Button("Copy Font to Time") {
-                            settings.applyDateFontToTime()
-                        }
-                        .disabled(!settings.showDate)
-                        .help("One-time action: copy the date font family and weight to the time.")
-                        .accessibilityLabel("Copy Date Font to Time")
-                    } label: {
-                        brandLabel("Copy Font to Time")
-                    }
-                    .brandRow()
-                } header: {
-                    sectionHeader("Date")
-                }
+                footer
             }
-            .formStyle(.grouped)
-            // Replace the default gray material with the pure white window
-            // background so the brand-tinted row backgrounds read as
-            // "white with a 5% gold wash".
-            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 20)
+            // Baseline typeface for all Settings-owned text; controls that
+            // render their own text (buttons, picker labels) inherit it,
+            // and the helpers below set explicit faces where needed.
+            .font(Branding.SettingsFont.regular.font(13))
+            // Keep the content at its natural height: without this, the
+            // VStack stretches to the viewport on newer macOS versions,
+            // which would both pollute the measured natural height and
+            // leave an empty area below the footer in tall windows.
+            .fixedSize(horizontal: false, vertical: true)
+            .background(heightReporter)
         }
-        .background(Color.white)
+        .background(Branding.windowBackground(colorScheme))
         .frame(minWidth: 460)
         .onAppear {
             // Formatters cache their style; rebuild on open in case the
@@ -328,82 +85,488 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Branding helpers
+    /// Measures the natural content height through an invisible
+    /// `GeometryReader` behind the content `VStack` and forwards it to the
+    /// window controller.
+    private var heightReporter: some View {
+        GeometryReader { geo in
+            Color.clear
+                .onAppear { onNaturalHeightChange?(geo.size.height) }
+                .onChange(of: geo.size.height) { _, newHeight in
+                    onNaturalHeightChange?(newHeight)
+                }
+        }
+    }
 
-    /// Centered wordmark + "SETTINGS" subtitle. The wordmark keeps its
-    /// intrinsic aspect ratio (112.44 × 18 pt) at 116 pt display width.
+    // MARK: - Sections
+
+    private var clockStyleSection: some View {
+        groupedSection("Clock Style") {
+            settingsRow("Style") {
+                segmentedControl(
+                    selection: $settings.clockStyle,
+                    options: ClockStyle.allCases.map { (label: $0.label, value: $0) },
+                    accessibilityLabel: "Clock Style"
+                )
+            }
+        }
+    }
+
+    private var cardsSection: some View {
+        groupedSection("Cards") {
+            settingsRow("Appearance") {
+                segmentedControl(
+                    selection: $settings.flipCardTheme,
+                    options: FlipCardTheme.allCases.map { (label: $0.label, value: $0) },
+                    accessibilityLabel: "Card Appearance"
+                )
+            }
+
+            rowSeparator
+
+            if settings.flipCardTheme == .custom {
+                settingsRow("Color") {
+                    ColorPicker("", selection: $settings.flipCustomCardColor, supportsOpacity: false)
+                        .labelsHidden()
+                        .accessibilityLabel("Card Color")
+                }
+
+                rowSeparator
+            }
+
+            settingsRow("Border Color") {
+                ColorPicker(
+                    "",
+                    selection: Binding(
+                        get: { settings.effectiveCardBorderColor(colorScheme: colorScheme) },
+                        set: { settings.flipCardBorderColor = $0 }
+                    ),
+                    supportsOpacity: false
+                )
+                .labelsHidden()
+                .accessibilityLabel("Card Border Color")
+            }
+
+            rowSeparator
+
+            settingsRow("Spacing") {
+                sizeSlider(
+                    value: $settings.flipCardSpacing,
+                    in: AppearanceSettings.flipCardSpacingRange,
+                    format: "%.0f pt",
+                    accessibilityLabel: "Card Spacing"
+                )
+            }
+        }
+    }
+
+    private var timeSection: some View {
+        groupedSection("Time") {
+            settingsRow("Family") {
+                settingsMenu(
+                    selection: $settings.timeFontFamily,
+                    options: ClockFontFamily.availableFamilies.map { (label: $0.label, value: $0) },
+                    accessibilityLabel: "Time Font Family"
+                )
+            }
+
+            rowSeparator
+
+            settingsRow("Weight") {
+                settingsMenu(
+                    selection: $settings.timeFontWeight,
+                    options: settings.timeFontFamily.supportedWeights.map { (label: $0.label, value: $0) },
+                    accessibilityLabel: "Time Font Weight"
+                )
+            }
+
+            rowSeparator
+
+            settingsRow("Size") {
+                sizeSlider(
+                    value: $settings.timeFontSize,
+                    in: AppearanceSettings.timeFontSizeRange,
+                    accessibilityLabel: "Time Font Size"
+                )
+            }
+
+            if settings.clockStyle == .digital {
+                rowSeparator
+
+                settingsRow("Letter Spacing") {
+                    sizeSlider(
+                        value: $settings.letterSpacing,
+                        in: AppearanceSettings.letterSpacingRange,
+                        step: 0.5,
+                        format: "%+.1f pt",
+                        accessibilityLabel: "Time Letter Spacing"
+                    )
+                }
+            }
+
+            rowSeparator
+
+            settingsRow("Color") {
+                ColorPicker("", selection: $settings.timeColor, supportsOpacity: false)
+                    .labelsHidden()
+                    .accessibilityLabel("Time Color")
+            }
+
+            rowSeparator
+
+            settingsRow("Format") {
+                segmentedControl(
+                    selection: $settings.is24Hour,
+                    options: [(label: "24-hour", value: true), (label: "12-hour AM/PM", value: false)],
+                    accessibilityLabel: "Time Format"
+                )
+            }
+
+            rowSeparator
+
+            settingsRow("Show Seconds") {
+                Toggle("", isOn: $settings.showSeconds)
+                    .labelsHidden()
+                    // `.tint` alone is ignored by the macOS switch style;
+                    // SwitchToggleStyle(tint:) colors the "on" track.
+                    .toggleStyle(SwitchToggleStyle(tint: Branding.accent(colorScheme)))
+                    .accessibilityLabel("Show Seconds")
+            }
+
+            rowSeparator
+
+            settingsRow("Copy Font to Date") {
+                Button("Copy Font to Date") {
+                    settings.applyTimeFontToDate()
+                }
+                .help("One-time action: copy the time font family and weight to the date.")
+                .accessibilityLabel("Copy Time Font to Date")
+            }
+        }
+    }
+
+    private var dateSection: some View {
+        groupedSection("Date") {
+            settingsRow("Show Date") {
+                Toggle("", isOn: $settings.showDate)
+                    .labelsHidden()
+                    .toggleStyle(SwitchToggleStyle(tint: Branding.accent(colorScheme)))
+                    .accessibilityLabel("Show Date")
+            }
+
+            rowSeparator
+
+            settingsRow("Family") {
+                settingsMenu(
+                    selection: $settings.dateFontFamily,
+                    options: ClockFontFamily.availableFamilies.map { (label: $0.label, value: $0) },
+                    accessibilityLabel: "Date Font Family"
+                )
+                .disabled(!settings.showDate)
+            }
+
+            rowSeparator
+
+            settingsRow("Weight") {
+                settingsMenu(
+                    selection: $settings.dateFontWeight,
+                    options: settings.dateFontFamily.supportedWeights.map { (label: $0.label, value: $0) },
+                    accessibilityLabel: "Date Font Weight"
+                )
+                .disabled(!settings.showDate)
+            }
+
+            rowSeparator
+
+            settingsRow("Size") {
+                sizeSlider(
+                    value: $settings.dateFontSize,
+                    in: AppearanceSettings.dateFontSizeRange,
+                    accessibilityLabel: "Date Font Size"
+                )
+                .disabled(!settings.showDate)
+            }
+
+            rowSeparator
+
+            settingsRow("Letter Spacing") {
+                sizeSlider(
+                    value: $settings.dateLetterSpacing,
+                    in: AppearanceSettings.dateLetterSpacingRange,
+                    step: 0.5,
+                    format: "%+.1f pt",
+                    accessibilityLabel: "Date Letter Spacing"
+                )
+                .disabled(!settings.showDate)
+            }
+
+            rowSeparator
+
+            settingsRow("Date Color") {
+                ColorPicker("", selection: $settings.dateColor, supportsOpacity: false)
+                    .labelsHidden()
+                    .accessibilityLabel("Date Color")
+                    .disabled(!settings.showDate)
+            }
+
+            rowSeparator
+
+            settingsRow("Date Format") {
+                settingsMenu(
+                    selection: $settings.dateFormat,
+                    options: DateFormatStyle.allCases.map { (label: $0.label, value: $0) },
+                    accessibilityLabel: "Date Format"
+                )
+                .disabled(!settings.showDate)
+            }
+
+            rowSeparator
+
+            settingsRow("Distance from Time") {
+                sizeSlider(
+                    value: $settings.spacing,
+                    in: AppearanceSettings.spacingRange,
+                    format: "%.0f pt",
+                    accessibilityLabel: "Distance from Time"
+                )
+                .disabled(!settings.showDate)
+            }
+
+            rowSeparator
+
+            settingsRow("Copy Font to Time") {
+                Button("Copy Font to Time") {
+                    settings.applyDateFontToTime()
+                }
+                .disabled(!settings.showDate)
+                .help("One-time action: copy the date font family and weight to the time.")
+                .accessibilityLabel("Copy Date Font to Time")
+            }
+        }
+    }
+
+    // MARK: - Custom grouped layout
+
+    /// One branded group: heading above a rounded Soft Mineral card. This
+    /// replaces the grouped `Form`, whose section container drew an opaque
+    /// rounded surface that could not be cleared for the footer.
+    private func groupedSection<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(Branding.SettingsFont.medium.font(15))
+                .tracking(0.6)
+                .foregroundStyle(Branding.text(colorScheme))
+                .padding(.leading, 4)
+
+            VStack(spacing: 0) {
+                content()
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Branding.rowBackground(colorScheme))
+            )
+        }
+        .padding(.bottom, 22)
+    }
+
+    /// One settings row: label left, control right, inside the group card.
+    private func settingsRow<Control: View>(
+        _ title: String,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack {
+            brandLabel(title)
+            Spacer()
+            control()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+    }
+
+    /// Subtle separator between two rows inside a group card.
+    private var rowSeparator: some View {
+        Divider()
+            .overlay(Branding.separator(colorScheme))
+            .padding(.leading, 16)
+    }
+
+    // MARK: - Footer
+
+    /// Footer at the end of the scrollable Settings content, painted
+    /// directly on the window background — no card, border, divider, or
+    /// alternate fill. Row 1: the GitHub star link (`star.fill` + label as
+    /// one link). Row 2: the bundle version in Ochre Yellow on the left,
+    /// the "Made by" mū:mechanics link (red logo, full label, fixed
+    /// proportions) on the right — same visual line, GitHub link and
+    /// version share the same leading edge. Hover shows a pointing-hand
+    /// cursor and underlines the link text; keyboard focus and activation
+    /// stay with the native `Link` elements. The version label is hidden
+    /// when the bundle metadata is absent (e.g. a plain `swift run` build).
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            githubLink
+
+            HStack(alignment: .center, spacing: 12) {
+                if let version = versionLabel {
+                    Text(version)
+                        .font(Branding.SettingsFont.regular.font(13))
+                        .foregroundStyle(Branding.ochre)
+                }
+                Spacer()
+                madeByLink
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // Deliberate gap after the last settings group and a modest bottom
+        // inset after the footer.
+        .padding(.top, 40)
+        .padding(.bottom, 26)
+    }
+
+    /// "star.fill" + label as one link to the public repository.
+    private var githubLink: some View {
+        Link(destination: Branding.githubURL) {
+            HStack(spacing: 7) {
+                Image(systemName: "star.fill")
+                Text("Star crønøs on GitHub")
+                    .font(Branding.SettingsFont.regular.font(13))
+                    .underline(hoveredFooterLink == .github)
+            }
+            .foregroundStyle(Branding.text(colorScheme))
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Star crønøs on GitHub")
+        .help("Opens github.com/beansandcoffees/cronos")
+        .onHover { hovering in
+            setFooterHover(hovering, link: .github)
+        }
+    }
+
+    /// "Made by" + red mū: logo as one link to the crønøs product page.
+    /// `fixedSize` keeps the full label visible without truncation;
+    /// the logo keeps its intrinsic aspect ratio.
+    private var madeByLink: some View {
+        Link(destination: Branding.muMechanicsURL) {
+            HStack(spacing: 6) {
+                Text("Made by")
+                    .font(Branding.SettingsFont.regular.font(13))
+                    .underline(hoveredFooterLink == .muMechanics)
+                if let mark = Branding.muMechanicsMark {
+                    Image(nsImage: mark)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(height: 14)
+                }
+            }
+            .foregroundStyle(Branding.text(colorScheme))
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("crønøs product page on mū:mechanics")
+        .help("Opens the crønøs product page on mū:mechanics")
+        .onHover { hovering in
+            setFooterHover(hovering, link: .muMechanics)
+        }
+    }
+
+    /// Hover feedback for a footer link: pointing-hand cursor over the
+    /// full clickable area plus the text underline handled by
+    /// `hoveredFooterLink`.
+    private func setFooterHover(_ hovering: Bool, link: FooterLink) {
+        if hovering {
+            NSCursor.pointingHand.push()
+        } else {
+            NSCursor.pop()
+        }
+        hoveredFooterLink = hovering ? link : (hoveredFooterLink == link ? nil : hoveredFooterLink)
+    }
+
+    /// "v<version>" from `CFBundleShortVersionString`, or nil when absent.
+    private var versionLabel: String? {
+        guard let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+              !version.isEmpty else { return nil }
+        return "v" + version
+    }
+
+    // MARK: - Header
+
+    /// One header row aligned to the content margins: the ochre wordmark
+    /// on the left (leading edge matches the section headings) and the
+    /// "SETTINGS" title in IBM Plex Mono SemiBold on the right, vertically
+    /// centered with the wordmark. The top padding clears the traffic-light
+    /// area of the transparent title bar.
     private var brandingHeader: some View {
-        VStack(spacing: 0) {
+        HStack(alignment: .center) {
             if let wordmark = Branding.wordmark {
                 Image(nsImage: wordmark)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 116)
-                    .padding(.top, 36)
             }
+            Spacer()
             Text("SETTINGS")
-                .font(.system(size: 9, weight: .medium))
-                .tracking(4.5) // 9 pt × 50%
-                .foregroundStyle(Branding.gold)
-                .padding(.top, 12)
-                .padding(.bottom, 28) // ≈36 pt together with the Form's own top inset
+                .font(Branding.SettingsFont.semibold.font(22))
+                .tracking(2)
+                .foregroundStyle(Branding.text(colorScheme))
         }
-        .frame(maxWidth: .infinity)
+        .padding(.top, 26)
+        .padding(.bottom, 18)
     }
 
-    /// Section heading: SF Pro Display Bold, uppercase, 25% tracking,
-    /// brand color.
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.system(size: 11, weight: .bold))
-            .tracking(2.75) // 11 pt × 25%
-            .foregroundStyle(Branding.gold)
-            .textCase(nil)
-    }
+    // MARK: - Text helpers
 
-    /// Row label: SF Pro Display Regular, 6% tracking, darkened brand
-    /// variant (small text needs the contrast headroom).
+    /// Row label: IBM Plex Mono Regular, 6% tracking, adaptive Settings
+    /// text color (Carbon Grey in light, Pale Mineral in dark).
     private func brandLabel(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 13, weight: .regular))
+            .font(Branding.SettingsFont.regular.font(13))
             .tracking(0.78) // 13 pt × 6%
-            .foregroundStyle(Branding.label)
+            .foregroundStyle(Branding.text(colorScheme))
     }
 
-    /// Family picker listing only the faces actually installed on this Mac.
-    /// `accessibilityLabel` names the owning concept (e.g. "Time Font
-    /// Family") since the visible row label is just "Family" and both the
-    /// Time and Date sections reuse it.
-    private func familyPicker(
-        selection: Binding<ClockFontFamily>,
+    // MARK: - Controls
+
+    /// Menu picker rendered in IBM Plex Mono with an adaptive chevron:
+    /// native menus draw the hovered/keyboard-highlighted row with the
+    /// system blue accent outside our styling control, so this opens a
+    /// small Settings-only popover instead. The trigger shows the selected
+    /// option; the popover lists the options with a Carbon Grey highlight
+    /// (Pale Mineral text in both appearances) and a checkmark on the
+    /// committed selection. Navigating the highlight never changes the
+    /// stored value — only a confirmed choice does.
+    private func settingsMenu<Value: Hashable>(
+        selection: Binding<Value>,
+        options: [(label: String, value: Value)],
         accessibilityLabel: String
     ) -> some View {
-        Picker("", selection: selection) {
-            ForEach(ClockFontFamily.availableFamilies) { family in
-                Text(family.label).tag(family)
-            }
-        }
-        .labelsHidden()
-        .pickerStyle(.menu)
-        .fixedSize()
-        .accessibilityLabel(accessibilityLabel)
+        SettingsMenuPicker(
+            selection: selection,
+            options: options,
+            accessibilityLabel: accessibilityLabel
+        )
     }
 
-    /// Weight picker listing only the weights the family actually provides.
-    private func weightPicker(
-        selection: Binding<ClockFontWeight>,
-        family: ClockFontFamily,
+    /// A segmented control rendered with the bundled IBM Plex Mono. Native
+    /// `Picker.pickerStyle(.segmented)` maps to `NSSegmentedControl`, which
+    /// ignores inherited and explicit fonts. Keyboard focus lands on the
+    /// whole control (Tab/Shift-Tab); Left/Right then move focus and
+    /// selection to the adjacent option (`onMoveCommand`), showing a
+    /// visible focus ring on the focused segment. Selection, disabled
+    /// states, mouse interaction, and VoiceOver selection state are
+    /// preserved.
+    private func segmentedControl<Value: Hashable>(
+        selection: Binding<Value>,
+        options: [(label: String, value: Value)],
         accessibilityLabel: String
     ) -> some View {
-        Picker("", selection: selection) {
-            ForEach(family.supportedWeights) { weight in
-                Text(weight.label).tag(weight)
-            }
-        }
-        .labelsHidden()
-        .pickerStyle(.menu)
-        .fixedSize()
-        .accessibilityLabel(accessibilityLabel)
+        SegmentedSettingsControl(
+            selection: selection,
+            options: options,
+            accessibilityLabel: accessibilityLabel
+        )
     }
 
     /// A slider with a right-aligned value label. `format` controls the
@@ -420,16 +583,261 @@ struct SettingsView: View {
             Slider(value: value, in: range, step: step)
                 .accessibilityLabel(accessibilityLabel)
             Text(String(format: format, value.wrappedValue))
-                .monospacedDigit()
+                .font(Branding.SettingsFont.regular.font(13))
                 .frame(width: 64, alignment: .trailing)
         }
     }
 }
 
-extension View {
-    /// Row background: very light gold tint over the white window
-    /// background, applied to every settings row.
-    fileprivate func brandRow() -> some View {
-        listRowBackground(Branding.rowBackground)
+/// Segmented control with IBM Plex Mono labels, adaptive selection styling,
+/// and Left/Right keyboard navigation between segments.
+private struct SegmentedSettingsControl<Value: Hashable>: View {
+
+    let selection: Binding<Value>
+    let options: [(label: String, value: Value)]
+    let accessibilityLabel: String
+
+    @Environment(\.colorScheme) private var colorScheme
+    /// Keyboard focus on the whole control: set by Tab and programmatically
+    /// by clicks. With container focus, `onMoveCommand` receives Left/Right
+    /// for adjacent selection — the moving selection pill doubles as the
+    /// visible focus indicator.
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 1) {
+            ForEach(options.indices, id: \.self) { index in
+                segment(index)
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Branding.separator(colorScheme).opacity(0.55))
+        )
+        .overlay {
+            if isFocused {
+                // The single, adaptive keyboard-focus indicator: shown only
+                // while the control holds keyboard focus (Tab in), hidden
+                // when focus leaves (Tab out, outside click). Mouse clicks
+                // release focus, so selection shows as the pill alone.
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Branding.text(colorScheme), lineWidth: 1.5)
+            }
+        }
+        .focusable(true)
+        .focused($isFocused)
+        .modifier(SuppressSystemFocusRing())
+        .onMoveCommand { direction in
+            moveSelection(direction)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(options.first { $0.value == selection.wrappedValue }?.label ?? "")
+    }
+
+    private var selectedIndex: Int? {
+        options.firstIndex { $0.value == selection.wrappedValue }
+    }
+
+    /// Left/Right move the selection to the adjacent option while the
+    /// control holds keyboard focus; the moving selection pill doubles as
+    /// the visible focus indicator. Up/Down are ignored.
+    private func moveSelection(_ direction: MoveCommandDirection) {
+        guard options.count > 1 else { return }
+        let current = selectedIndex ?? 0
+        let next: Int
+        switch direction {
+        case .left: next = max(current - 1, 0)
+        case .right: next = min(current + 1, options.count - 1)
+        default: return
+        }
+        selection.wrappedValue = options[next].value
+    }
+
+    private func segment(_ index: Int) -> some View {
+        let option = options[index]
+        let isSelected = option.value == selection.wrappedValue
+        return Button {
+            // Mouse interaction: select without keeping keyboard focus, so
+            // no focus outline is shown (arrows are available after Tab).
+            isFocused = false
+            selection.wrappedValue = option.value
+        } label: {
+            Text(option.label)
+                .font(Branding.SettingsFont.regular.font(12))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 3)
+                .background {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(colorScheme == .dark ? Color.white.opacity(0.18) : Color.white)
+                            .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Branding.text(colorScheme))
+        .accessibilityLabel(option.label)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+}
+
+/// Removes the system-drawn (blue) focus effect so the control shows only
+/// its own adaptive focus indicator. `focusEffectDisabled` requires
+/// macOS 15; on macOS 14 the system ring would remain (documented).
+private struct SuppressSystemFocusRing: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.focusEffectDisabled()
+        } else {
+            content
+        }
+    }
+}
+
+/// Settings-only menu picker: the existing pill trigger opens a small
+/// popover with the options in IBM Plex Mono. The hovered or
+/// keyboard-highlighted row uses Carbon Grey with Pale Mineral text in
+/// both appearances; the checkmark marks the committed selection. Moving
+/// the highlight never changes the stored value — only mouse click or
+/// Return confirms. Escape (and outside click) dismisses without change.
+private struct SettingsMenuPicker<Value: Hashable>: View {
+
+    let selection: Binding<Value>
+    let options: [(label: String, value: Value)]
+    let accessibilityLabel: String
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isOpen = false
+    @State private var highlightedIndex: Int?
+
+    private var selectedIndex: Int? {
+        options.firstIndex { $0.value == selection.wrappedValue }
+    }
+
+    var body: some View {
+        Button {
+            highlightedIndex = selectedIndex
+            isOpen = true
+        } label: {
+            HStack(spacing: 6) {
+                Text(options.first { $0.value == selection.wrappedValue }?.label ?? "")
+                    .font(Branding.SettingsFont.regular.font(13))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Branding.accent(colorScheme))
+            }
+            .foregroundStyle(Branding.text(colorScheme))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.white)
+            )
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            SettingsMenuPopoverContent(
+                selection: selection,
+                options: options,
+                highlightedIndex: $highlightedIndex,
+                dismiss: { isOpen = false }
+            )
+        }
+        .accessibilityLabel(accessibilityLabel)
+    }
+}
+
+/// The popover content for `SettingsMenuPicker`.
+private struct SettingsMenuPopoverContent<Value: Hashable>: View {
+
+    let selection: Binding<Value>
+    let options: [(label: String, value: Value)]
+    @Binding var highlightedIndex: Int?
+    let dismiss: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @FocusState private var listFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(options.indices, id: \.self) { index in
+                row(index)
+            }
+        }
+        .padding(6)
+        .frame(minWidth: 150)
+        .focusable(true)
+        .focused($listFocused)
+        .modifier(SuppressSystemFocusRing())
+        .onAppear {
+            listFocused = true
+            if highlightedIndex == nil {
+                highlightedIndex = options.firstIndex { $0.value == selection.wrappedValue }
+            }
+        }
+        .onMoveCommand { direction in
+            // Arrow keys move the highlight only — the stored value stays
+            // untouched until a choice is confirmed (Return or click).
+            guard let current = highlightedIndex else { return }
+            let next: Int
+            switch direction {
+            case .up: next = max(current - 1, 0)
+            case .down: next = min(current + 1, options.count - 1)
+            default: return
+            }
+            highlightedIndex = next
+        }
+        .onKeyPress(keys: [KeyEquivalent("\r")]) { _ in
+            if let index = highlightedIndex {
+                selection.wrappedValue = options[index].value
+                dismiss()
+            }
+            return .handled
+        }
+        .onExitCommand {
+            // Escape dismisses without changing the stored value.
+            dismiss()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Options")
+    }
+
+    private func row(_ index: Int) -> some View {
+        let option = options[index]
+        let isHighlighted = highlightedIndex == index
+        return Button {
+            selection.wrappedValue = option.value
+            dismiss()
+        } label: {
+            HStack {
+                Text(option.label)
+                    .font(Branding.SettingsFont.regular.font(13))
+                Spacer()
+                if option.value == selection.wrappedValue {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background {
+                if isHighlighted {
+                    // Carbon Grey row with Pale Mineral text in both
+                    // appearances — never the system blue highlight.
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Branding.accent(.light))
+                }
+            }
+            .foregroundStyle(isHighlighted ? Branding.text(.dark) : Branding.text(colorScheme))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering { highlightedIndex = index }
+        }
+        .accessibilityLabel(option.label)
+        .accessibilityAddTraits(option.value == selection.wrappedValue ? [.isSelected] : [])
     }
 }

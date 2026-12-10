@@ -17,6 +17,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             print("[app] didFinishLaunching"); fflush(stdout)
         }
         #endif
+        // Product Identity v1: register the bundled IBM Plex Mono faces
+        // (process-scoped) before any UI is created, so the Settings window
+        // renders in the product typeface even on Macs where the font is
+        // not installed.
+        Branding.registerBundledFonts()
+
         let clock = MinuteClock()
         clock.start()
 

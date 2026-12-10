@@ -13,7 +13,12 @@ let package = Package(
             path: "Sources/cronos",
             resources: [
                 .copy("Resources/branding/cronos-wordmark.pdf"),
-                .copy("Resources/branding/cronos-menubar.pdf")
+                .copy("Resources/branding/cronos-menubar.pdf"),
+                .copy("Resources/branding/mumechanics-mark.png"),
+                .copy("Resources/fonts/IBMPlexMono-Regular.ttf"),
+                .copy("Resources/fonts/IBMPlexMono-Medium.ttf"),
+                .copy("Resources/fonts/IBMPlexMono-SemiBold.ttf"),
+                .copy("Resources/fonts/OFL.txt")
             ]
         ),
         .testTarget(
