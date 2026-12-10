@@ -170,11 +170,17 @@ struct ClockFontTests {
     }
 
     /// The offset scales strictly with the digit font size and is applied
-    /// in the upward direction (negative) for Georgia.
+    /// in the upward direction (negative) for Georgia. The expected values
+    /// are precomputed as typed CGFloat constants: `#expect`'s expression
+    /// capture evaluates a composed float-literal operand at Float32
+    /// precision on this toolchain, which would spuriously fail a direct
+    /// literal comparison against the bit-exact Double result.
     @Test func flipVerticalOffsetScalesWithDigitFontSize() {
         #expect(ClockFontFamily.georgia.flipDigitVerticalOffset(for: 0) == 0)
-        #expect(ClockFontFamily.georgia.flipDigitVerticalOffset(for: 85.5) == -0.07 * 85.5)
-        #expect(ClockFontFamily.georgia.flipDigitVerticalOffset(for: 45.6) == -0.07 * 45.6)
+        let expected85_5: CGFloat = -0.07 * 85.5
+        let expected45_6: CGFloat = -0.07 * 45.6
+        #expect(ClockFontFamily.georgia.flipDigitVerticalOffset(for: 85.5) == expected85_5)
+        #expect(ClockFontFamily.georgia.flipDigitVerticalOffset(for: 45.6) == expected45_6)
         for family in ClockFontFamily.allCases where family != .georgia {
             #expect(family.flipDigitVerticalOffset(for: 123) == 0)
         }
